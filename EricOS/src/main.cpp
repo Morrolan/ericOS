@@ -703,6 +703,12 @@ void serviceStorageStatus() {
   if (!EricStorage::serviceCardDetect()) return;
   sdReady = EricStorage::isReady();
   drawStorageStatusIcon();
+  // The scratchpad note is read at boot; with no card then, nothing was loaded.
+  // Load it now, unless something has already been typed that it would replace.
+  if (sdReady && !noteDirty && noteLength == 0) {
+    loadNote();
+    if (activeApp == AppId::Scratchpad) drawScratchpad();
+  }
   // A listing from the old card (or "NO SD CARD") is stale now; start again at the root.
   if (activeApp == AppId::Explorer && explorerMode == ExplorerMode::Browse) {
     strncpy(explorerPath, "/", sizeof(explorerPath));
