@@ -19,6 +19,7 @@
 #include "weather_data.h"
 #include "audio_engine.h"
 #include "tracks.h"
+#include "wifi_config.h"
 
 
 
@@ -143,6 +144,7 @@ void handleNetworkKey(uint8_t key);
 void scanNearbyNetworks();
 void startSelectedNetwork();
 void serviceNetworkConnection();
+bool startAutoJoin(uint8_t from);
 void drawNetworkTransfer();
 void openRadioWorkspace();
 void drawRadioWorkspace();
@@ -390,6 +392,11 @@ uint32_t networkConnectStartedAt = 0;
 
 bool networkJoinPending = false;
 char networkStatus[40] = "PRESS ENTER TO SCAN";
+
+// Index into EricWifiConfig of the saved network being tried automatically, or -1
+// for a join the user started. A typed password is saved once its join succeeds.
+int8_t autoJoinIndex = -1;
+char networkJoinSsid[NETWORK_NAME_LEN + 1] = "";
 
 
 int8_t lastWirelessIconState = -1;
@@ -2967,10 +2974,16 @@ void scanNearbyNetworks() {
 }
 
 void openNetworkWorkspace() {
-  networkMode = NetworkMode::Survey;
   networkPassword[0] = '\0';
   networkPasswordLength = 0;
-  scanNearbyNetworks();
+  // A scan would interrupt a join that is still associating (such as the saved
+  // network tried at boot), so show its progress instead.
+  if (networkJoinPending) {
+    networkMode = NetworkMode::Status;
+  } else {
+    networkMode = NetworkMode::Survey;
+    scanNearbyNetworks();
+  }
   switchApp(AppId::Network);
 }
 
@@ -2980,8 +2993,10 @@ void drawNetworkRow(uint8_t index) {
   const bool selected = index == networkSelection;
   display.fillRect(18, y - 1, 284, 14, COLOR_BLACK);
   if (selected) display.fillRoundRect(18, y - 1, 284, 14, 3, COLOR_SURFACE_2);
-  char label[29];
-  clippedText(label, sizeof(label), networkNames[index], 20);
+  char name[29];
+  clippedText(name, sizeof(name), networkNames[index], 18);
+  char label[32];
+  snprintf(label, sizeof(label), "%s%s", EricWifiConfig::passwordFor(networkNames[index]) ? "+ " : "", name);
   char signal[14];
   snprintf(signal, sizeof(signal), "%ddBm%s", networkRssi[index], networkSecure[index] ? " *" : "");
   text(selected ? COLOR_TEXT : COLOR_MUTED, 1, 26, y, selected ? ">" : " ");
@@ -3211,7 +3226,7 @@ void drawNetworkWorkspace() {
   display.drawRect(12, 124, 296, 150, COLOR_ACCENT_DARK);
   if (networkMode == NetworkMode::Password) {
     text(COLOR_TEXT, 1, 26, 142, networkNames[networkSelection]);
-    text(COLOR_MUTED, 1, 26, 164, "NETWORK PASSWORD (RAM ONLY)");
+    text(COLOR_MUTED, 1, 26, 164, sdReady ? "NETWORK PASSWORD (SAVED TO SD)" : "NETWORK PASSWORD (RAM ONLY)");
     drawNetworkPasswordInput();
     text(COLOR_MUTED, 1, 26, 222, networkPasswordRevealed ? "ENTER CONNECT  DEL ERASE  F1 HIDE" : "ENTER CONNECT  DEL ERASE  F1 SHOW");
   } else if (networkMode == NetworkMode::Status) {
@@ -3237,6 +3252,9 @@ void drawNetworkWorkspace() {
 void startSelectedNetwork() {
   if (networkSelection >= networkCount) return;
   setNetworkStatus("CONNECTING...");
+  autoJoinIndex = -1;
+  strncpy(networkJoinSsid, networkNames[networkSelection], NETWORK_NAME_LEN);
+  networkJoinSsid[NETWORK_NAME_LEN] = '\0';
   WiFi.begin(networkNames[networkSelection], networkSecure[networkSelection] ? networkPassword : "");
   networkConnectStartedAt = millis();
   networkJoinPending = true;
@@ -3248,6 +3266,22 @@ void startSelectedNetwork() {
 
 
 constexpr uint32_t NETWORK_JOIN_TIMEOUT_MS = 45000UL;
+constexpr uint32_t AUTO_JOIN_TIMEOUT_MS = 20000UL;
+
+// Start joining saved network `from` (or the next one after it that exists).
+// Non-blocking, so the boot screen and apps keep running while it associates.
+bool startAutoJoin(uint8_t from) {
+  if (from >= EricWifiConfig::count()) return false;
+  const EricWifiConfig::Network &network = EricWifiConfig::at(from);
+  autoJoinIndex = static_cast<int8_t>(from);
+  char line[40];
+  snprintf(line, sizeof(line), "JOINING %s", network.ssid);
+  setNetworkStatus(line);
+  WiFi.beginNoBlock(network.ssid, network.password);
+  networkConnectStartedAt = millis();
+  networkJoinPending = true;
+  return true;
+}
 
 void serviceNetworkConnection() {
   if (!networkJoinPending) return;
@@ -3255,7 +3289,16 @@ void serviceNetworkConnection() {
   if (status == WL_CONNECTED) {
     networkJoinPending = false;
     networkConnectStartedAt = 0;
-    setNetworkStatus("CONNECTED");
+    if (autoJoinIndex >= 0) {
+      char line[40];
+      snprintf(line, sizeof(line), "CONNECTED TO %s", EricWifiConfig::at(autoJoinIndex).ssid);
+      setNetworkStatus(line);
+      autoJoinIndex = -1;
+    } else {
+      // Only a join the user started is saved, so the order in WIFI.CFG stays theirs.
+      const char *password = networkSecure[networkSelection] ? networkPassword : "";
+      setNetworkStatus(EricWifiConfig::remember(networkJoinSsid, password) ? "CONNECTED - SAVED TO SD" : "CONNECTED");
+    }
     
     
     
@@ -3266,6 +3309,18 @@ void serviceNetworkConnection() {
   
   
   
+  if (autoJoinIndex >= 0) {
+    // A saved network that is out of range never reports failure, so each one gets
+    // a fixed window before the next is tried.
+    if (millis() - networkConnectStartedAt <= AUTO_JOIN_TIMEOUT_MS) return;
+    networkJoinPending = false;
+    if (!startAutoJoin(static_cast<uint8_t>(autoJoinIndex + 1))) {
+      autoJoinIndex = -1;
+      setNetworkStatus("NO SAVED NETWORK IN RANGE");
+    }
+    if (activeApp == AppId::Network) drawNetworkWorkspace();
+    return;
+  }
   const bool settled = status == WL_CONNECT_FAILED || status == WL_IDLE_STATUS;
   if (!settled) return;
   if (millis() - networkConnectStartedAt <= NETWORK_JOIN_TIMEOUT_MS) return;
@@ -3309,8 +3364,12 @@ void handleNetworkKey(uint8_t key) {
         setNetworkStatus("DISCONNECTED");
         networkMode = NetworkMode::Survey;
       } else {
-        
-        networkMode = NetworkMode::Password;
+        // Matches the on-screen "ENTER SCAN AGAIN": drop any join still in progress
+        // (it may be a saved network tried at boot) and list what is in range.
+        networkJoinPending = false;
+        autoJoinIndex = -1;
+        networkMode = NetworkMode::Survey;
+        scanNearbyNetworks();
       }
       drawNetworkWorkspace();
     }
@@ -3329,7 +3388,16 @@ void handleNetworkKey(uint8_t key) {
   else if (key == KEY_DOWN || key == KEY_JOY_DOWN) { const uint8_t previous = networkSelection; if (networkSelection + 1 < networkCount) ++networkSelection; if (previous != networkSelection) drawNetworkSelection(previous); }
   else if (key == KEY_ENTER || key == 0x0D || key == KEY_JOY_CENTER) {
     if (!networkCount) { scanNearbyNetworks(); drawNetworkWorkspace(); }
-    else if (networkSecure[networkSelection]) { networkPassword[0] = '\0'; networkPasswordLength = 0; networkPasswordRevealed = false; networkMode = NetworkMode::Password; drawNetworkWorkspace(); }
+    else if (networkSecure[networkSelection]) {
+      const char *saved = EricWifiConfig::passwordFor(networkNames[networkSelection]);
+      strncpy(networkPassword, saved ? saved : "", NETWORK_PASSWORD_LEN);
+      networkPassword[NETWORK_PASSWORD_LEN] = '\0';
+      networkPasswordLength = strlen(networkPassword);
+      networkPasswordRevealed = false;
+      if (saved) startSelectedNetwork();
+      else networkMode = NetworkMode::Password;
+      drawNetworkWorkspace();
+    }
     else { startSelectedNetwork(); drawNetworkWorkspace(); }
   }
 }
@@ -4519,6 +4587,9 @@ void setup() {
   EricRadio::begin();
   EricGameBoy::begin(&display);
   loadNote();
+  // Start on the first saved network now so it can associate behind the boot screen.
+  EricWifiConfig::load();
+  startAutoJoin(0);
   drawBootScreen();
   switchApp(AppId::Home);
 }
