@@ -4833,6 +4833,10 @@ void handleBrowserKey(uint8_t key) {
   }
 }
 
+// Whether SETTINGS.CFG has been read from a mounted card. A card that mounts
+// after boot is picked up in loop().
+bool settingsReadFromCard = false;
+
 void setup() {
   // Before anything can reset the watchdog scratch registers or the reason bits.
   EricDiagnostics::captureReset();
@@ -4867,6 +4871,7 @@ void setup() {
   // audio outputs whenever they are set up.
   EricSettings::load();
   EricDiagnostics::begin(sdReady);
+  settingsReadFromCard = EricStorage::isReady();
   EricAudio::begin();
   EricRadio::begin();
   EricGameBoy::begin(&display);
@@ -4895,6 +4900,11 @@ void loop() {
     savedNetworksRead = true;
     EricWifiConfig::load();
     if (WiFi.status() != WL_CONNECTED && !networkJoinPending && !EricTransfer::hotspotUp()) startAutoJoin(0);
+  if (!settingsReadFromCard && EricStorage::isReady()) {
+    settingsReadFromCard = true;
+    EricSettings::load();
+    EricSettings::applyAll();
+    if (activeApp == AppId::SystemInfo && systemSettingsOpen) drawSettings();
   }
   
   
