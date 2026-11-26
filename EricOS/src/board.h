@@ -21,6 +21,10 @@ bool setKeyboardBacklight(uint8_t value, uint8_t *applied = nullptr);
 bool readScreenBacklight(uint8_t &value);
 bool readKeyboardBacklight(uint8_t &value);
 
+// Raw two-byte reply to a read of `reg`, for diagnosing controller firmware that
+// answers differently. Returns false when the transfer itself failed.
+bool readRaw(uint8_t reg, uint8_t &first, uint8_t &second);
+
 // Battery charge in percent and whether it is charging. Returns false when the
 // controller does not answer.
 bool readBattery(uint8_t &percent, bool &charging);

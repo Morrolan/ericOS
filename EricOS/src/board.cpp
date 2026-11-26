@@ -57,6 +57,17 @@ bool setKeyboardBacklight(uint8_t value, uint8_t *applied) {
   return writeRegister(RegKeyboardBacklight, value, applied);
 }
 
+bool readRaw(uint8_t reg, uint8_t &first, uint8_t &second) {
+  Wire1.beginTransmission(EricConfig::KbdAddress);
+  Wire1.write(reg);
+  if (Wire1.endTransmission(true) != 0) return false;
+  delayMicroseconds(250);
+  if (Wire1.requestFrom((int)EricConfig::KbdAddress, 2, true) != 2) return false;
+  first = Wire1.read();
+  second = Wire1.read();
+  return true;
+}
+
 bool readScreenBacklight(uint8_t &value) {
   return readRegister(RegScreenBacklight, value);
 }
