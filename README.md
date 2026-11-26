@@ -80,9 +80,18 @@ Uploads land in `/ERIC/INBOX/`. The hotspot runs in `WIFI_AP_STA` mode, so **R.A
 keeps its own station connection. Pressing **Back** stops the web service but leaves the
 access point associated for a quick return; it shuts down after three idle minutes.
 
-The password is a shared device credential and is published here on purpose. To use a
-different one, edit `EricOS/src/file_transfer.cpp` and the on-screen hint in
-`EricOS/src/main.cpp`, then rebuild.
+These are the defaults, shared by every device and published here on purpose. To use your
+own, edit `/ERIC/HOTSPOT.CFG` on the SD card (it is created with the defaults the first
+time the hotspot starts):
+
+```
+SSID=ERIC-Files
+PASSWORD=eosfiles
+```
+
+The hotspot is always WPA2, so the password must be 8-63 characters; an invalid value
+falls back to the default. Changes apply the next time the hotspot starts, and the
+**W.I.F.I.** transfer screen shows the values in use.
 
 ## Radio stations
 

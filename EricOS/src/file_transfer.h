@@ -24,6 +24,10 @@ enum class Direction : uint8_t { Idle, Incoming, Outgoing };
 bool start();
 void stop();
 
+// The hotspot's network name and password, from /ERIC/HOTSPOT.CFG or the defaults.
+const char *hotspotName();
+const char *hotspotPassword();
+
 
 void shutdownHotspot();
 void pump();
