@@ -4048,7 +4048,8 @@ void drawWeatherNow() {
   clippedText(stampClipped, sizeof(stampClipped), stamp, 28);
   text(COLOR_MUTED, 1, 166, 64, stampClipped);
   text(COLOR_MUTED, 1, 166, 82, weatherCodeShort(report.now.code));
-  snprintf(line, sizeof(line), "WIND %u MPH", report.now.windMph);
+  if (weatherCelsius) snprintf(line, sizeof(line), "WIND %u KM/H", static_cast<unsigned>(lroundf(report.now.windMph * 1.609344f)));
+  else snprintf(line, sizeof(line), "WIND %u MPH", report.now.windMph);
   text(COLOR_MUTED, 1, 166, 100, line);
   char offset[16];
   weatherUtcOffsetLabel(offset, sizeof(offset), report.place.utcOffsetSeconds);
