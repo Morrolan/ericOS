@@ -1,0 +1,101 @@
+name: Build firmware
+
+# Builds the UF2 on every pull request and push to main, checks it with
+# verify_uf2.py and keeps it as a downloadable artifact. Pushing a tag such as
+# v1.7 also attaches the UF2 to that tag's GitHub release.
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Keep these, and the library versions below, in step with README.md.
+  ARDUINO_CLI_VERSION: 1.6.0
+  CORE: rp2040:rp2040@6.1.1
+  CORE_INDEX: https://github.com/earlephilhower/arduino-pico/releases/download/global/package_rp2040_index.json
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: arduino/setup-arduino-cli@v2
+        with:
+          version: ${{ env.ARDUINO_CLI_VERSION }}
+
+      - name: Cache the board core and libraries
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.arduino15
+            ~/Arduino/libraries
+          key: arduino-${{ env.CORE }}-${{ hashFiles('.github/workflows/build.yml') }}
+
+      - name: Install the board core and libraries
+        run: |
+          arduino-cli config init --overwrite --additional-urls "$CORE_INDEX"
+          arduino-cli core update-index
+          arduino-cli core install "$CORE"
+          arduino-cli lib install "GFX Library for Arduino@1.6.9" "BackgroundAudio@1.4.4" "TJpg_Decoder@1.1.0"
+
+      - name: Link the bundled audio shim
+        run: |
+          LIBDIR="$(arduino-cli config get directories.user)/libraries"
+          mkdir -p "$LIBDIR"
+          rm -rf "$LIBDIR/EricAudioCompat"
+          ln -s "$PWD/EricOS/libraries/EricAudioCompat" "$LIBDIR/EricAudioCompat"
+
+      - name: Build and verify the UF2
+        run: ./build.sh
+
+      - name: Name the UF2
+        id: uf2
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then label="$GITHUB_REF_NAME"; else label="${GITHUB_SHA::7}"; fi
+          name="ericOS-$label.uf2"
+          cp build/EricOS.ino.uf2 "$name"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          {
+            echo "### $name"
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Size | $(wc -c < "$name" | tr -d ' ') bytes |"
+            echo "| SHA-256 | \`$(sha256sum "$name" | cut -d' ' -f1)\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          sha256sum "$name" > "$name.sha256"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.uf2.outputs.name }}
+          path: |
+            ${{ steps.uf2.outputs.name }}
+            ${{ steps.uf2.outputs.name }}.sha256
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ericOS-*
+          merge-multiple: true
+
+      - name: Attach the UF2 to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "ericOS $TAG" --generate-notes
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber ericOS-*.uf2 ericOS-*.uf2.sha256

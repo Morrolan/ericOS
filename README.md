@@ -211,6 +211,10 @@ RPI_RP2=/path/to/board ./build.sh --deploy
 Different library or compiler versions can produce a different binary. Compare SHA-256
 hashes rather than file sizes when identifying a build.
 
+GitHub Actions (`.github/workflows/build.yml`) runs `build.sh` on every pull request and
+push to `main`, and keeps the UF2 and its SHA-256 as a downloadable artifact on the run.
+Pushing a `v*` tag also attaches the UF2 to that tag's GitHub release.
+
 ## License and attribution
 
 The ericOS project code is released under the **MIT License**; see [`LICENSE`](LICENSE).
