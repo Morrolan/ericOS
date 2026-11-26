@@ -64,6 +64,8 @@ under [Building from source](#building-from-source).
   certificate validation, so the firmware starts NTP before each weather request.
 - **T.R.A.C.K.S.** — a 6-track, 16-step sequencer with a dedicated synth PWM output.
 - **A.D.D.** — arithmetic decoder/device with a clipped function graph.
+- **W.E.B.** — a basic text browser for plain-HTTP pages: tags are stripped and the text
+  wraps to the screen. UP/DOWN scroll a line, LEFT/RIGHT a screen. No `https://`.
 - **W.I.F.I.** — network setup and phone file transfer.
 
 ## Phone file transfer
