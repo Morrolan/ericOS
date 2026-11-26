@@ -171,6 +171,7 @@ void drawBatteryStatusIcon();
 void serviceBatteryStatus();
 void drawSettings();
 void drawSettingsRow(uint8_t index);
+void drawSettingsStatus();
 void handleSystemKey(uint8_t key);
 void drawFooter(const char *value);
 void drawBootScreen();
@@ -922,6 +923,19 @@ void drawSettingsRow(uint8_t index) {
   if (fill > 0) display.fillRect(SETTINGS_BAR_X + 2, barY + 2, fill, 4, selected ? COLOR_ACCENT : COLOR_MUTED);
 }
 
+// One line under the rows: what the keyboard controller reported after the last
+// backlight change, so a setting that does not take can be told apart from one
+// the controller refused.
+void drawSettingsStatus() {
+  const int16_t y = SETTINGS_ROW_Y + SETTINGS_ROWS * SETTINGS_ROW_STEP + 16;
+  display.fillRect(14, y - 2, 292, 12, COLOR_BLACK);
+  const int reply = EricSettings::lastControllerReply();
+  char line[48];
+  if (reply < 0) snprintf(line, sizeof(line), "KEYBOARD CONTROLLER DID NOT ANSWER");
+  else snprintf(line, sizeof(line), "CONTROLLER REPORTS PWM %d", reply);
+  text(reply < 0 ? COLOR_TEXT : COLOR_MUTED, 1, 22, y, line);
+}
+
 void drawSettings() {
   display.fillScreen(COLOR_BG);
   drawTopBar("S.Y.S.T.E.M.", "SETTINGS");
@@ -965,10 +979,12 @@ void handleSystemKey(uint8_t key) {
     if (left && v.brightness > EricSettings::BrightnessMin) --v.brightness;
     else if (right && v.brightness < EricSettings::BrightnessMax) ++v.brightness;
     EricSettings::applyBrightness();
+    drawSettingsStatus();
   } else if (settingsSelection == 1) {
     if (left && v.keylight) --v.keylight;
     else if (right && v.keylight < EricSettings::KeylightMax) ++v.keylight;
     EricSettings::applyKeylight();
+    drawSettingsStatus();
   } else if (settingsSelection == 2) {
     if (left && v.volume) --v.volume;
     else if (right && v.volume < EricSettings::VolumeMax) ++v.volume;
@@ -4667,6 +4683,9 @@ void setup() {
   EricGameBoy::begin(&display);
   loadNote();
   drawBootScreen();
+  // Again after the boot screen's pause, in case the keyboard controller was still
+  // starting up (and set its own levels) when the first attempt went out.
+  EricSettings::applyAll();
   switchApp(AppId::Home);
 }
 

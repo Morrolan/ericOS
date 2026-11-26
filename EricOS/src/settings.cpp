@@ -7,10 +7,23 @@
 
 namespace {
 constexpr char SettingsPath[] = "/ERIC/SETTINGS.CFG";
-// The controller's backlight PWM tops out at 240, so the steps divide that range.
+// Screen: the controller keeps PWM within 16..240 in steps of 16; eight levels of
+// 30 land on distinct steps (16, 48, ... 240).
 constexpr uint8_t BacklightStep = 30;
+// Keyboard: the controller works in steps of 32 and treats anything over 240 as off,
+// so four evenly spaced steps that it applies exactly (0 is off).
+constexpr uint8_t KeylightPwm[EricSettings::KeylightMax + 1] = {0, 32, 96, 160, 224};
+int controllerReply = -1;
 
 EricSettings::Values values;
+
+uint8_t keylightFromPwm(uint8_t pwm) {
+  uint8_t best = 0;
+  for (uint8_t i = 1; i <= EricSettings::KeylightMax; ++i) {
+    if (abs(static_cast<int>(pwm) - KeylightPwm[i]) < abs(static_cast<int>(pwm) - KeylightPwm[best])) best = i;
+  }
+  return best;
+}
 
 uint8_t levelFromPwm(uint8_t pwm, uint8_t minLevel, uint8_t maxLevel) {
   uint8_t level = static_cast<uint8_t>((pwm + BacklightStep / 2) / BacklightStep);
@@ -40,7 +53,7 @@ void load() {
   // the first boot of this firmware changes nothing visible.
   uint8_t pwm = 0;
   if (EricBoard::readScreenBacklight(pwm)) values.brightness = levelFromPwm(pwm, BrightnessMin, BrightnessMax);
-  if (EricBoard::readKeyboardBacklight(pwm)) values.keylight = levelFromPwm(pwm, 0, KeylightMax);
+  if (EricBoard::readKeyboardBacklight(pwm)) values.keylight = keylightFromPwm(pwm);
   if (EricStorage::isReady()) {
     File file = SD.open(SettingsPath, FILE_READ);
     if (file) {
@@ -70,7 +83,7 @@ bool save() {
   SD.remove(SettingsPath);
   File file = SD.open(SettingsPath, FILE_WRITE);
   if (!file) return false;
-  file.print("# E.R.I.C. settings. BRIGHTNESS 1-8, KEYLIGHT 0-8, VOLUME 0-10.\n");
+  file.print("# E.R.I.C. settings. BRIGHTNESS 1-8, KEYLIGHT 0-4, VOLUME 0-10.\n");
   file.print("BRIGHTNESS="); file.print(values.brightness); file.print("\n");
   file.print("KEYLIGHT="); file.print(values.keylight); file.print("\n");
   file.print("VOLUME="); file.print(values.volume); file.print("\n");
@@ -78,12 +91,22 @@ bool save() {
   return true;
 }
 
-void applyBrightness() {
-  EricBoard::setScreenBacklight(static_cast<uint8_t>(values.brightness * BacklightStep));
+bool applyBrightness() {
+  uint8_t applied = 0;
+  const bool ok = EricBoard::setScreenBacklight(static_cast<uint8_t>(values.brightness * BacklightStep), &applied);
+  controllerReply = ok ? applied : -1;
+  return ok;
 }
 
-void applyKeylight() {
-  EricBoard::setKeyboardBacklight(static_cast<uint8_t>(values.keylight * BacklightStep));
+bool applyKeylight() {
+  uint8_t applied = 0;
+  const bool ok = EricBoard::setKeyboardBacklight(KeylightPwm[values.keylight], &applied);
+  controllerReply = ok ? applied : -1;
+  return ok;
+}
+
+int lastControllerReply() {
+  return controllerReply;
 }
 
 float volumeGain() {

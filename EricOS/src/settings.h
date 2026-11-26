@@ -5,7 +5,7 @@
 // User settings, kept on the SD card in /ERIC/SETTINGS.CFG as KEY=value lines:
 //
 //   BRIGHTNESS=6   screen backlight, 1..8
-//   KEYLIGHT=0     keyboard backlight, 0 (off)..8
+//   KEYLIGHT=0     keyboard backlight, 0 (off)..4
 //   VOLUME=8       audio level for S.O.U.N.D., R.A.D.I.O. and T.R.A.C.K.S., 0..10
 //
 // Missing or out-of-range values keep their defaults; the backlight defaults are the
@@ -13,7 +13,7 @@
 namespace EricSettings {
 constexpr uint8_t BrightnessMin = 1;
 constexpr uint8_t BrightnessMax = 8;
-constexpr uint8_t KeylightMax = 8;
+constexpr uint8_t KeylightMax = 4;
 constexpr uint8_t VolumeMax = 10;
 
 struct Values {
@@ -29,8 +29,13 @@ void load();
 bool save();
 
 // Push the current values to the backlights and audio outputs.
-void applyBrightness();
-void applyKeylight();
+// The backlight setters return false when the keyboard controller did not answer.
+bool applyBrightness();
+bool applyKeylight();
+
+// What the controller reported after the last backlight write, for the settings
+// page: the raw PWM value, or -1 when it did not answer.
+int lastControllerReply();
 void applyVolume();
 void applyAll();
 

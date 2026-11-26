@@ -7,12 +7,15 @@
 // Register reads answer with two bytes, [register, value]; writes set bit 7 of the
 // register number and send the value.
 namespace EricBoard {
-// Screen backlight PWM, 0..255. The controller rounds to its own step size and
-// never turns the screen fully off.
-bool setScreenBacklight(uint8_t value);
+// Screen backlight PWM. The controller rounds down to steps of 16 and keeps it
+// within 16..240, so the screen never goes fully dark.
+// Both setters retry, then read the register back; `applied` (optional) gets the
+// value the controller reports. They return false when it never answered.
+bool setScreenBacklight(uint8_t value, uint8_t *applied = nullptr);
 
-// Keyboard backlight PWM, 0..255; 0 is off.
-bool setKeyboardBacklight(uint8_t value);
+// Keyboard backlight PWM. The controller rounds down to steps of 32; under 32 or
+// over 240 is off.
+bool setKeyboardBacklight(uint8_t value, uint8_t *applied = nullptr);
 
 // The backlight levels the controller is using now.
 bool readScreenBacklight(uint8_t &value);
