@@ -4677,6 +4677,10 @@ void handleBrowserKey(uint8_t key) {
   }
 }
 
+// Whether SETTINGS.CFG has been read from a mounted card. A card that mounts
+// after boot is picked up in loop().
+bool settingsReadFromCard = false;
+
 void setup() {
   
   
@@ -4708,6 +4712,7 @@ void setup() {
   // Needs Wire1 (keyboard controller) for the backlights; volume applies to the
   // audio outputs whenever they are set up.
   EricSettings::load();
+  settingsReadFromCard = EricStorage::isReady();
   EricAudio::begin();
   EricRadio::begin();
   EricGameBoy::begin(&display);
@@ -4720,6 +4725,12 @@ void setup() {
 }
 
 void loop() {
+  if (!settingsReadFromCard && EricStorage::isReady()) {
+    settingsReadFromCard = true;
+    EricSettings::load();
+    EricSettings::applyAll();
+    if (activeApp == AppId::SystemInfo && systemSettingsOpen) drawSettings();
+  }
   
   
   if (activeApp == AppId::AudioPlayer) EricAudio::pump();
