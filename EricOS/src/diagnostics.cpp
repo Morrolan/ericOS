@@ -99,10 +99,12 @@ void captureReset() {
   sampleHeap();
 }
 
-void begin(bool sdReady) {
-  loggingEnabled = sdReady;
-  if (sdReady) {
-    readConfig();
+// Reads DIAG.CFG and writes the boot line. Runs at boot, or later when the card
+// first becomes usable, so a card that mounts late still gets the reset record.
+void startLogging() {
+  loggingEnabled = true;
+  readConfig();
+  {
     char line[112];
     if (previousValid) {
       char uptime[16];
@@ -115,6 +117,10 @@ void begin(bool sdReady) {
     appendLine(BootLogPath, line);
   }
   if (watchdogOn) rp2040.wdt_begin(WatchdogMs);
+}
+
+void begin(bool sdReady) {
+  if (sdReady) startLogging();
   lastSampleAt = lastHeartbeatAt = millis();
 }
 
@@ -130,7 +136,12 @@ void service(const char *appName, bool sdAllowed) {
   strncpy(reinterpret_cast<char *>(&packed), appName ? appName : "", 4);
   watchdog_hw->scratch[ScratchAppSlot] = packed;
 
-  if (!loggingEnabled || !sdAllowed || now - lastHeartbeatAt < HeartbeatPeriodMs) return;
+  if (!sdAllowed) return;
+  if (!loggingEnabled) {
+    startLogging();
+    return;
+  }
+  if (now - lastHeartbeatAt < HeartbeatPeriodMs) return;
   lastHeartbeatAt = now;
   if (!ensureDir()) return;
   File existing = SD.open(HeartbeatPath, FILE_READ);
