@@ -451,8 +451,13 @@ char gameFolder[GAME_PATH_LEN] = "/";
 char gameEntries[GAME_BROWSER_ITEMS][EXPLORER_NAME_LEN + 1] = {};
 char gameEntryPaths[GAME_BROWSER_ITEMS][GAME_PATH_LEN] = {};
 bool gameEntryIsDirectory[GAME_BROWSER_ITEMS] = {};
-uint8_t gameEntryCount = 0;
-uint8_t gameSelection = 0;
+// The arrays hold one screenful of the folder (GAME_BROWSER_ITEMS rows) starting at
+// entry gameScroll; scrolling past either end reads the folder again for the next
+// window, so a folder of any size fits in the same memory.
+uint8_t gameEntryCount = 0;     // rows loaded into the arrays
+uint16_t gameEntryTotal = 0;    // folders and ROMs in the whole folder
+uint16_t gameScroll = 0;        // folder index of the first loaded row
+uint16_t gameSelection = 0;     // folder index of the selected row
 GameMode gameMode = GameMode::Browser;
 GameMenuItem gameMenuItem = GameMenuItem::Resume;
 char gameNotice[48] = "";
@@ -460,8 +465,8 @@ char gameNotice[48] = "";
 void openGameWorkspace();
 void refreshGameFolder();
 void drawGameBrowser();
-void drawGameBrowserRow(uint8_t index);
-void drawGameBrowserSelection(uint8_t previous);
+void drawGameBrowserRow(uint16_t index);
+void drawGameBrowserSelection(uint16_t previous);
 void drawGameMenu();
 void drawGameNotice(const char *message);
 void handleGameKey(uint8_t key);
@@ -2011,16 +2016,20 @@ bool isGameRom(const char *name) {
   return ext[0] == '.' && (ext[1] == 'g' || ext[1] == 'G') && (ext[2] == 'b' || ext[2] == 'B');
 }
 
-void refreshGameFolder() {
+// Reads the rows from gameScroll on, and counts every entry in the folder.
+void loadGameWindow() {
   gameEntryCount = 0;
+  gameEntryTotal = 0;
   if (!sdReady) return;
   File directory = SD.open(gameFolder);
   if (!directory || !directory.isDirectory()) { if (directory) directory.close(); return; }
-  while (gameEntryCount < GAME_BROWSER_ITEMS) {
+  while (gameEntryTotal < UINT16_MAX) {
     File entry = directory.openNextFile();
     if (!entry) break;
     const bool directoryEntry = entry.isDirectory();
-    if (directoryEntry || isGameRom(entry.name())) {
+    if (!directoryEntry && !isGameRom(entry.name())) { entry.close(); continue; }
+    const uint16_t index = gameEntryTotal++;
+    if (index >= gameScroll && gameEntryCount < GAME_BROWSER_ITEMS) {
       const char *base = strrchr(entry.name(), '/');
       base = base ? base + 1 : entry.name();
       strncpy(gameEntries[gameEntryCount], base, EXPLORER_NAME_LEN);
@@ -2039,8 +2048,36 @@ void refreshGameFolder() {
     entry.close();
   }
   directory.close();
-  if (gameEntryCount == 0) gameSelection = 0;
-  else if (gameSelection >= gameEntryCount) gameSelection = gameEntryCount - 1;
+}
+
+// Moves the window so the selection is on screen; true when it had to move.
+bool scrollGameWindowToSelection() {
+  uint16_t scroll = gameScroll;
+  if (gameSelection < scroll) scroll = gameSelection;
+  else if (gameSelection >= scroll + GAME_BROWSER_ITEMS) scroll = gameSelection - GAME_BROWSER_ITEMS + 1;
+  if (scroll == gameScroll) return false;
+  gameScroll = scroll;
+  return true;
+}
+
+void refreshGameFolder() {
+  loadGameWindow();
+  // The folder may have shrunk since the selection was made.
+  if (gameEntryTotal == 0) gameSelection = 0;
+  else if (gameSelection >= gameEntryTotal) gameSelection = gameEntryTotal - 1;
+  if (gameEntryTotal > 0 && (scrollGameWindowToSelection() || gameScroll >= gameEntryTotal)) {
+    if (gameScroll >= gameEntryTotal) gameScroll = gameSelection;
+    loadGameWindow();
+  }
+}
+
+// Position counter in the top-right corner of the list box.
+void drawGameBrowserCounter() {
+  display.fillRect(236, 126, 68, 9, COLOR_BLACK);
+  if (gameEntryTotal == 0) return;
+  char counter[16];
+  snprintf(counter, sizeof(counter), "%u/%u", gameSelection + 1, gameEntryTotal);
+  text(COLOR_MUTED, 1, 302 - static_cast<int16_t>(strlen(counter)) * 6, 126, counter);
 }
 
 void drawGameBrowser() {
@@ -2054,28 +2091,38 @@ void drawGameBrowser() {
   display.drawRect(12, 124, 296, 150, COLOR_ACCENT_DARK);
   if (!sdReady) text(COLOR_TEXT, 1, 26, 152, "Insert a FAT32 SD card.");
   else if (gameEntryCount == 0) text(COLOR_MUTED, 1, 26, 152, "No folders or .GB files here.");
-  for (uint8_t i = 0; i < gameEntryCount; ++i) drawGameBrowserRow(i);
+  for (uint8_t i = 0; i < gameEntryCount; ++i) drawGameBrowserRow(gameScroll + i);
+  drawGameBrowserCounter();
   drawFooter("UP/DOWN BROWSE  ENTER OPEN  LEFT UP  BACK HOME");
 }
 
 
 
-void drawGameBrowserRow(uint8_t index) {
-  if (index >= gameEntryCount) return;
-  const int16_t y = 136 + index * 16;
+void drawGameBrowserRow(uint16_t index) {
+  if (index < gameScroll || index - gameScroll >= gameEntryCount) return;
+  const uint8_t slot = static_cast<uint8_t>(index - gameScroll);
+  const int16_t y = 136 + slot * 16;
   const bool selected = index == gameSelection;
   display.fillRect(18, y - 1, 284, 14, COLOR_BLACK);
   if (selected) display.fillRoundRect(18, y - 1, 284, 14, 3, COLOR_SURFACE_2);
   char label[29];
-  clippedText(label, sizeof(label), gameEntries[index], 25);
+  clippedText(label, sizeof(label), gameEntries[slot], 25);
   text(selected ? COLOR_TEXT : COLOR_MUTED, 1, 26, y, selected ? ">" : " ");
-  text(selected ? COLOR_TEXT : COLOR_MUTED, 1, 40, y, gameEntryIsDirectory[index] ? "[D]" : "[GB]");
+  text(selected ? COLOR_TEXT : COLOR_MUTED, 1, 40, y, gameEntryIsDirectory[slot] ? "[D]" : "[GB]");
   text(selected ? COLOR_TEXT : COLOR_MUTED, 1, 70, y, label);
 }
 
-void drawGameBrowserSelection(uint8_t previous) {
-  drawGameBrowserRow(previous);
-  drawGameBrowserRow(gameSelection);
+void drawGameBrowserSelection(uint16_t previous) {
+  if (scrollGameWindowToSelection()) {
+    // Off the loaded window: read the next one and redraw the whole list.
+    loadGameWindow();
+    display.fillRect(18, 135, 284, GAME_BROWSER_ITEMS * 16, COLOR_BLACK);
+    for (uint8_t i = 0; i < gameEntryCount; ++i) drawGameBrowserRow(gameScroll + i);
+  } else {
+    drawGameBrowserRow(previous);
+    drawGameBrowserRow(gameSelection);
+  }
+  drawGameBrowserCounter();
 }
 
 void drawGameNotice(const char *message) {
@@ -2538,6 +2585,7 @@ void handleCalculatorKey(uint8_t key) {
 void openGameWorkspace() {
   strcpy(gameFolder, "/");
   gameSelection = 0;
+  gameScroll = 0;
   gameMode = GameMode::Browser;
   refreshGameFolder();
   switchApp(AppId::GameBoy);
@@ -2619,28 +2667,31 @@ void handleGameKey(uint8_t key) {
     return;
   }
   if (key == KEY_UP || key == KEY_JOY_UP) {
-    const uint8_t previous = gameSelection;
-    if (gameEntryCount && gameSelection > 0) --gameSelection;
+    const uint16_t previous = gameSelection;
+    if (gameEntryTotal && gameSelection > 0) --gameSelection;
     drawGameBrowserSelection(previous);
   } else if (key == KEY_DOWN || key == KEY_JOY_DOWN) {
-    const uint8_t previous = gameSelection;
-    if (gameEntryCount && gameSelection + 1 < gameEntryCount) ++gameSelection;
+    const uint16_t previous = gameSelection;
+    if (gameEntryTotal && gameSelection + 1 < gameEntryTotal) ++gameSelection;
     drawGameBrowserSelection(previous);
   } else if (key == KEY_LEFT || key == KEY_JOY_LEFT) {
     if (strcmp(gameFolder, "/") != 0) {
       char *slash = strrchr(gameFolder, '/');
       if (slash == gameFolder) gameFolder[1] = '\0'; else *slash = '\0';
-      gameSelection = 0; refreshGameFolder(); drawGameBrowser();
+      gameSelection = 0; gameScroll = 0; refreshGameFolder(); drawGameBrowser();
     }
   } else if (key == KEY_BACK) {
     goBack();
   } else if ((key == KEY_ENTER || key == 0x0D || key == KEY_JOY_CENTER) && gameEntryCount) {
-    const char *selectedPath = gameEntryPaths[gameSelection];
-    if (gameEntryIsDirectory[gameSelection]) {
+    const uint8_t slot = static_cast<uint8_t>(gameSelection - gameScroll);
+    if (gameSelection < gameScroll || slot >= gameEntryCount) return;
+    const char *selectedPath = gameEntryPaths[slot];
+    if (gameEntryIsDirectory[slot]) {
       if (selectedPath[0] != '\0' && strlen(selectedPath) < sizeof(gameFolder)) {
         strncpy(gameFolder, selectedPath, sizeof(gameFolder) - 1);
         gameFolder[sizeof(gameFolder) - 1] = '\0';
         gameSelection = 0;
+        gameScroll = 0;
         refreshGameFolder();
         drawGameBrowser();
       }
