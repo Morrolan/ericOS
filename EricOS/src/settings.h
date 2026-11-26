@@ -34,7 +34,8 @@ bool applyBrightness();
 bool applyKeylight();
 
 // What the controller reported after the last backlight write, for the settings
-// page: the raw PWM value, or -1 when it did not answer.
+// page: the PWM value (as sent, on firmware that cannot confirm it), -1 when it
+// did not answer, -2 before any write.
 int lastControllerReply();
 void applyVolume();
 void applyAll();

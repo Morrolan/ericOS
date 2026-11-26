@@ -908,10 +908,15 @@ void drawSettingsRow(uint8_t index) {
   uint8_t level = 0;
   uint8_t maxLevel = 1;
   if (index == 0) { level = v.brightness; maxLevel = EricSettings::BrightnessMax; snprintf(value, sizeof(value), "%u/%u", level, maxLevel); }
-  else if (index == 1) { level = v.keylight; maxLevel = EricSettings::KeylightMax; if (level) snprintf(value, sizeof(value), "%u/%u", level, maxLevel); else strcpy(value, "OFF"); }
+  else if (index == 1) {
+    maxLevel = EricSettings::KeylightMax;
+    if (!EricBoard::hasKeyboardLight()) strcpy(value, "NEEDS NEWER FIRMWARE");
+    else { level = v.keylight; if (level) snprintf(value, sizeof(value), "%u/%u", level, maxLevel); else strcpy(value, "OFF"); }
+  }
   else if (index == 2) { level = v.volume; maxLevel = EricSettings::VolumeMax; if (level) snprintf(value, sizeof(value), "%u/%u", level, maxLevel); else strcpy(value, "MUTE"); }
   else {
-    if (batteryPercent < 0) strcpy(value, "NOT REPORTED");
+    if (!EricBoard::hasBattery()) strcpy(value, "NEEDS NEWER FIRMWARE");
+    else if (batteryPercent < 0) strcpy(value, "NOT REPORTED");
     else snprintf(value, sizeof(value), "%d%%%s", batteryPercent, batteryCharging ? " CHARGING" : "");
     level = batteryPercent < 0 ? 0 : static_cast<uint8_t>(batteryPercent);
     maxLevel = 100;
@@ -930,26 +935,24 @@ void drawSettingsStatus() {
   const int16_t y = SETTINGS_ROW_Y + SETTINGS_ROWS * SETTINGS_ROW_STEP + 16;
   display.fillRect(14, y - 2, 292, 12, COLOR_BLACK);
   const int reply = EricSettings::lastControllerReply();
+  if (reply == -2) return;
   char line[48];
   if (reply < 0) snprintf(line, sizeof(line), "KEYBOARD CONTROLLER DID NOT ANSWER");
-  else snprintf(line, sizeof(line), "CONTROLLER REPORTS PWM %d", reply);
+  else if (EricBoard::canReadBacklight()) snprintf(line, sizeof(line), "CONTROLLER REPORTS PWM %d", reply);
+  else snprintf(line, sizeof(line), "SENT PWM %d (FIRMWARE CAN'T CONFIRM)", reply);
   text(reply < 0 ? COLOR_TEXT : COLOR_MUTED, 1, 22, y, line);
 }
 
-// Raw replies from the keyboard controller for its version, screen backlight,
-// keyboard backlight and battery registers ("--" = no reply). Current PicoCalc
-// firmware answers [register, value]; anything else shows up here.
-void drawControllerDump() {
-  static const uint8_t REGS[] = {0x01, 0x05, 0x0A, 0x0B};
-  char line[56] = "I2C";
-  for (uint8_t reg : REGS) {
-    uint8_t a = 0, b = 0;
-    char part[12];
-    if (EricBoard::readRaw(reg, a, b)) snprintf(part, sizeof(part), " %02X:%02X%02X", reg, a, b);
-    else snprintf(part, sizeof(part), " %02X:----", reg);
-    strncat(line, part, sizeof(line) - strlen(line) - 1);
-    delay(2);
-  }
+// Which keyboard-controller firmware was detected at boot, since it decides which
+// settings work.
+void drawControllerFirmware() {
+  char line[52];
+  const EricBoard::Firmware fw = EricBoard::firmware();
+  if (fw == EricBoard::Firmware::NoAnswer) strcpy(line, "CONTROLLER FIRMWARE: NOT ANSWERING");
+  else if (fw == EricBoard::Firmware::Original) strcpy(line, "CONTROLLER FIRMWARE: ORIGINAL (MAR 2025)");
+  else if (EricBoard::firmwareVersion()) snprintf(line, sizeof(line), "CONTROLLER FIRMWARE: V%u.%u",
+                                                  EricBoard::firmwareVersion() >> 4, EricBoard::firmwareVersion() & 0x0F);
+  else strcpy(line, "CONTROLLER FIRMWARE: 2025 UPDATE");
   const int16_t y = SETTINGS_ROW_Y + SETTINGS_ROWS * SETTINGS_ROW_STEP + 30;
   display.fillRect(14, y - 2, 292, 12, COLOR_BLACK);
   text(COLOR_MUTED, 1, 22, y, line);
@@ -960,7 +963,7 @@ void drawSettings() {
   drawTopBar("S.Y.S.T.E.M.", "SETTINGS");
   for (uint8_t i = 0; i < SETTINGS_ROWS; ++i) drawSettingsRow(i);
   drawSettingsStatus();
-  drawControllerDump();
+  drawControllerFirmware();
   text(COLOR_MUTED, 1, 22, SETTINGS_ROW_Y + SETTINGS_ROWS * SETTINGS_ROW_STEP + 2,
        sdReady ? "SAVED TO /ERIC/SETTINGS.CFG ON BACK" : "NO SD CARD - CHANGES LAST UNTIL POWER OFF");
   drawFooter("UP/DOWN CHOOSE  LEFT/RIGHT ADJUST  BACK SAVE");
@@ -1001,13 +1004,12 @@ void handleSystemKey(uint8_t key) {
     else if (right && v.brightness < EricSettings::BrightnessMax) ++v.brightness;
     EricSettings::applyBrightness();
     drawSettingsStatus();
-    drawControllerDump();
   } else if (settingsSelection == 1) {
+    if (!EricBoard::hasKeyboardLight()) return;
     if (left && v.keylight) --v.keylight;
     else if (right && v.keylight < EricSettings::KeylightMax) ++v.keylight;
     EricSettings::applyKeylight();
     drawSettingsStatus();
-    drawControllerDump();
   } else if (settingsSelection == 2) {
     if (left && v.volume) --v.volume;
     else if (right && v.volume < EricSettings::VolumeMax) ++v.volume;
@@ -4698,6 +4700,8 @@ void setup() {
   display.setTextWrap(false);
   
   sdReady = EricStorage::begin();
+  // Work out the keyboard controller's firmware before any settings touch it.
+  EricBoard::begin();
   // Needs Wire1 (keyboard controller) for the backlights; volume applies to the
   // audio outputs whenever they are set up.
   EricSettings::load();
