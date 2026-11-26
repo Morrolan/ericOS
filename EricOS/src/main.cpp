@@ -410,6 +410,9 @@ char networkStatus[40] = "PRESS ENTER TO SCAN";
 // Index into EricWifiConfig of the saved network being tried automatically, or -1
 // for a join the user started. A typed password is saved once its join succeeds.
 int8_t autoJoinIndex = -1;
+// Whether WIFI.CFG has been read from a mounted card. A card that mounts after
+// boot is picked up in loop().
+bool savedNetworksRead = false;
 char networkJoinSsid[NETWORK_NAME_LEN + 1] = "";
 
 
@@ -4870,6 +4873,7 @@ void setup() {
   loadNote();
   // Start on the first saved network now so it can associate behind the boot screen.
   EricWifiConfig::load();
+  savedNetworksRead = EricStorage::isReady();
   startAutoJoin(0);
   drawBootScreen();
   // Again after the boot screen's pause, in case the keyboard controller was still
@@ -4885,6 +4889,12 @@ void loop() {
     const bool cardBusy = activeApp == AppId::GameBoy || (activeApp == AppId::AudioPlayer && EricAudio::isPlaying());
     const uint8_t app = static_cast<uint8_t>(activeApp);
     EricDiagnostics::service(app < sizeof(APP_LOG_NAMES) / sizeof(APP_LOG_NAMES[0]) ? APP_LOG_NAMES[app] : "?", sdReady && !cardBusy);
+  if (!savedNetworksRead && EricStorage::isReady()) {
+    // The card mounted after boot: read the saved networks now and, unless a
+    // network or the phone-transfer hotspot is already in use, try them.
+    savedNetworksRead = true;
+    EricWifiConfig::load();
+    if (WiFi.status() != WL_CONNECTED && !networkJoinPending && !EricTransfer::hotspotUp()) startAutoJoin(0);
   }
   
   
