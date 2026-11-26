@@ -13,7 +13,11 @@ constexpr uint8_t BacklightStep = 30;
 // Keyboard: the controller works in steps of 32 and treats anything over 240 as off,
 // so four evenly spaced steps that it applies exactly (0 is off).
 constexpr uint8_t KeylightPwm[EricSettings::KeylightMax + 1] = {0, 32, 96, 160, 224};
-int controllerReply = -1;
+int controllerReply = -2;   // -2: nothing sent yet
+// Whether a brightness is known to apply: read from the controller, the settings
+// file or the user. On the original controller firmware it cannot be read, and
+// without a file the controller's own level is left alone.
+bool brightnessKnown = false;
 
 EricSettings::Values values;
 
@@ -32,13 +36,15 @@ uint8_t levelFromPwm(uint8_t pwm, uint8_t minLevel, uint8_t maxLevel) {
   return level;
 }
 
-void applyNumber(const char *line, const char *key, uint8_t minValue, uint8_t maxValue, uint8_t &out) {
+bool applyNumber(const char *line, const char *key, uint8_t minValue, uint8_t maxValue, uint8_t &out) {
   const size_t length = strlen(key);
-  if (strncasecmp(line, key, length) != 0) return;
+  if (strncasecmp(line, key, length) != 0) return false;
   const char *digits = line + length;
-  if (*digits < '0' || *digits > '9') return;
+  if (*digits < '0' || *digits > '9') return false;
   const long value = strtol(digits, nullptr, 10);
-  if (value >= minValue && value <= maxValue) out = static_cast<uint8_t>(value);
+  if (value < minValue || value > maxValue) return false;
+  out = static_cast<uint8_t>(value);
+  return true;
 }
 }
 
@@ -52,7 +58,8 @@ void load() {
   // Without a settings file, keep whatever backlight the controller already has, so
   // the first boot of this firmware changes nothing visible.
   uint8_t pwm = 0;
-  if (EricBoard::readScreenBacklight(pwm)) values.brightness = levelFromPwm(pwm, BrightnessMin, BrightnessMax);
+  brightnessKnown = false;
+  if (EricBoard::readScreenBacklight(pwm)) { values.brightness = levelFromPwm(pwm, BrightnessMin, BrightnessMax); brightnessKnown = true; }
   if (EricBoard::readKeyboardBacklight(pwm)) values.keylight = keylightFromPwm(pwm);
   if (EricStorage::isReady()) {
     File file = SD.open(SettingsPath, FILE_READ);
@@ -67,7 +74,7 @@ void load() {
         }
         while (length && line[length - 1] == '\r') --length;
         line[length] = '\0';
-        applyNumber(line, "BRIGHTNESS=", BrightnessMin, BrightnessMax, values.brightness);
+        if (applyNumber(line, "BRIGHTNESS=", BrightnessMin, BrightnessMax, values.brightness)) brightnessKnown = true;
         applyNumber(line, "KEYLIGHT=", 0, KeylightMax, values.keylight);
         applyNumber(line, "VOLUME=", 0, VolumeMax, values.volume);
       }
@@ -84,7 +91,8 @@ bool save() {
   File file = SD.open(SettingsPath, FILE_WRITE);
   if (!file) return false;
   file.print("# E.R.I.C. settings. BRIGHTNESS 1-8, KEYLIGHT 0-4, VOLUME 0-10.\n");
-  file.print("BRIGHTNESS="); file.print(values.brightness); file.print("\n");
+  // An unknown brightness is not saved, so it never overrides the controller's own.
+  if (brightnessKnown) { file.print("BRIGHTNESS="); file.print(values.brightness); file.print("\n"); }
   file.print("KEYLIGHT="); file.print(values.keylight); file.print("\n");
   file.print("VOLUME="); file.print(values.volume); file.print("\n");
   file.close();
@@ -92,6 +100,7 @@ bool save() {
 }
 
 bool applyBrightness() {
+  brightnessKnown = true;
   uint8_t applied = 0;
   const bool ok = EricBoard::setScreenBacklight(static_cast<uint8_t>(values.brightness * BacklightStep), &applied);
   controllerReply = ok ? applied : -1;
@@ -120,8 +129,8 @@ void applyVolume() {
 }
 
 void applyAll() {
-  applyBrightness();
-  applyKeylight();
+  if (brightnessKnown) applyBrightness();
+  if (EricBoard::hasKeyboardLight()) applyKeylight();
   applyVolume();
 }
 }
