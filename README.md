@@ -84,6 +84,20 @@ The password is a shared device credential and is published here on purpose. To 
 different one, edit `EricOS/src/file_transfer.cpp` and the on-screen hint in
 `EricOS/src/main.cpp`, then rebuild.
 
+## Diagnostics
+
+To help track down crashes, ericOS keeps two logs on the SD card:
+
+| File | Contents |
+|---|---|
+| `/ERIC/BOOT.LOG` | One line per boot with the reset reason (`POWER ON`, `WATCHDOG`, `BROWNOUT`, ...). After a watchdog or software reset it adds the previous run's uptime, open app and free heap. |
+| `/ERIC/HEARTBT.LOG` | A line every minute: uptime, open app, free heap and lowest free heap. Rotated to `HEARTBT.OLD` at 64 KB. |
+
+**S.Y.S.T.E.M.** shows the last reset reason, uptime and heap. To turn a freeze into a
+logged reboot, create `/ERIC/DIAG.CFG` containing `WATCHDOG=1`. It enables a 16 s
+hardware watchdog, so leave it off for normal use: joining Wi-Fi by hand can block
+longer than that and would reboot the device.
+
 ## Radio stations
 
 | Slot | Stream |
