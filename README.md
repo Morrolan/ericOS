@@ -170,22 +170,32 @@ indicator is repainted during editing.
 
 Use the pinned toolchain for a reproducible image:
 
-- `arduino-cli` 1.5.1 or newer
-- core `rp2040:rp2040@6.1.1`
-- libraries `Arduino_GFX`, `BackgroundAudio`, `TJpg_Decoder`
-- the bundled `EricAudioCompat` shim
+| Component | Version |
+|---|---|
+| `arduino-cli` | 1.5.1 or newer |
+| Core `rp2040:rp2040` | 6.1.1 |
+| `GFX Library for Arduino` (Arduino_GFX) | 1.6.9 |
+| `BackgroundAudio` | 1.4.4 |
+| `TJpg_Decoder` | 1.1.0 |
+| `EricAudioCompat` | bundled in `EricOS/libraries/` |
+
+Newer library versions usually build, but can produce a different binary.
 
 `arduino-cli` ignores libraries inside a sketch folder, so the shim must also be visible
-from the Arduino libraries directory:
+from the Arduino libraries directory. That directory is `~/Arduino/libraries` on Linux and
+`~/Documents/Arduino/libraries` on macOS; `arduino-cli config get directories.user` prints
+the base folder on any system:
 
 ```sh
 arduino-cli core update-index --additional-urls \
   https://github.com/earlephilhower/arduino-pico/releases/download/global/package_rp2040_index.json
-arduino-cli core install rp2040:rp2040@6.1.1
-arduino-cli lib install Arduino_GFX BackgroundAudio TJpg_Decoder
+arduino-cli core install rp2040:rp2040@6.1.1 --additional-urls \
+  https://github.com/earlephilhower/arduino-pico/releases/download/global/package_rp2040_index.json
+arduino-cli lib install "GFX Library for Arduino@1.6.9" "BackgroundAudio@1.4.4" "TJpg_Decoder@1.1.0"
 
-mkdir -p "$HOME/Arduino/libraries"
-ln -s "$PWD/EricOS/libraries/EricAudioCompat" "$HOME/Arduino/libraries/EricAudioCompat"
+LIBDIR="$(arduino-cli config get directories.user)/libraries"
+mkdir -p "$LIBDIR"
+ln -s "$PWD/EricOS/libraries/EricAudioCompat" "$LIBDIR/EricAudioCompat"
 
 ./build.sh
 ```
