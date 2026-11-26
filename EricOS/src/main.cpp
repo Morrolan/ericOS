@@ -20,6 +20,8 @@
 #include "audio_engine.h"
 #include "tracks.h"
 #include "wifi_config.h"
+#include "board.h"
+#include "settings.h"
 
 
 
@@ -169,6 +171,11 @@ void drawWirelessStatusIcon();
 void serviceWirelessStatusIcon();
 void drawStorageStatusIcon();
 void serviceStorageStatus();
+void drawBatteryStatusIcon();
+void serviceBatteryStatus();
+void drawSettings();
+void drawSettingsRow(uint8_t index);
+void handleSystemKey(uint8_t key);
 void drawFooter(const char *value);
 void drawBootScreen();
 void drawHomeTile(HomeTile tile, int16_t x, int16_t y, int16_t w, int16_t h, const char *icon, const char *name, const char *detail, const char *detailLine2, bool focused);
@@ -403,6 +410,18 @@ char networkJoinSsid[NETWORK_NAME_LEN + 1] = "";
 
 int8_t lastWirelessIconState = -1;
 uint32_t lastWirelessIconCheckAt = 0;
+
+// Battery gauge from the keyboard controller; -1 until it first answers.
+int8_t batteryPercent = -1;
+bool batteryCharging = false;
+uint32_t lastBatteryCheckAt = 0;
+bool batteryChecked = false;
+
+// S.Y.S.T.E.M. shows its info page, or with ENTER the settings page.
+bool systemSettingsOpen = false;
+uint8_t settingsSelection = 0;
+constexpr uint8_t SETTINGS_ROWS = 4;   // brightness, keyboard light, volume, battery
+constexpr uint8_t SETTINGS_EDITABLE_ROWS = 3;
 
 
 
@@ -690,6 +709,39 @@ void serviceStorageStatus() {
 
 
 
+// Battery outline with a charge bar, left of the status icons. Hidden until the
+// keyboard controller reports a level; a notch cut through the bar marks charging.
+void drawBatteryStatusIcon() {
+  constexpr int16_t X = 246;
+  constexpr int16_t Y = 7;
+  constexpr int16_t W = 16;
+  constexpr int16_t H = 9;
+  display.fillRect(X - 1, 2, W + 4, 18, COLOR_BLACK);
+  if (batteryPercent < 0) return;
+  display.drawRect(X, Y, W, H, COLOR_ACCENT);
+  display.fillRect(X + W, Y + 2, 2, H - 4, COLOR_ACCENT);
+  const int16_t inner = W - 4;
+  int16_t fill = static_cast<int16_t>((batteryPercent * inner + 50) / 100);
+  if (batteryPercent > 0 && fill == 0) fill = 1;
+  display.fillRect(X + 2, Y + 2, fill, H - 4, batteryPercent <= 15 ? COLOR_ACCENT_DARK : COLOR_ACCENT);
+  if (batteryCharging) display.drawFastVLine(X + W / 2, Y + 1, H - 2, COLOR_BLACK);
+}
+
+void serviceBatteryStatus() {
+  // The gauge changes slowly; once every 30 s keeps the shared I2C bus free for keys.
+  if (batteryChecked && millis() - lastBatteryCheckAt < 30000UL) return;
+  batteryChecked = true;
+  lastBatteryCheckAt = millis();
+  uint8_t percent = 0;
+  bool charging = false;
+  if (!EricBoard::readBattery(percent, charging)) return;
+  if (static_cast<int8_t>(percent) == batteryPercent && charging == batteryCharging) return;
+  batteryPercent = static_cast<int8_t>(percent);
+  batteryCharging = charging;
+  drawBatteryStatusIcon();
+  if (activeApp == AppId::SystemInfo && systemSettingsOpen) drawSettingsRow(3);
+}
+
 void drawTopBar(const char *title, const char *subtitle) {
   display.fillRect(0, 0, SCREEN_W, 52, COLOR_BLACK);
   display.fillRect(SAFE_LEFT, HEADER_DIVIDER_Y, SAFE_WIDTH, 2, COLOR_ACCENT);
@@ -701,6 +753,7 @@ void drawTopBar(const char *title, const char *subtitle) {
   }
   drawWirelessStatusIcon();
   drawStorageStatusIcon();
+  drawBatteryStatusIcon();
 }
 
 void drawFooter(const char *value) {
@@ -878,7 +931,98 @@ void drawSystemInfo() {
   text(COLOR_TEXT, 1, 20, 265, "SCRATCHPAD:     M.E.M.O.");
   text(COLOR_MUTED, 1, 20, 276, "[ Mistakes Eventually Manifest Otherwise ]");
   display.drawFastHLine(SAFE_LEFT, 284, SAFE_WIDTH, COLOR_ACCENT_DARK);
-  drawFooter("BACK RETURN   ESC MENU");
+  drawFooter("ENTER SETTINGS  BACK RETURN  ESC MENU");
+}
+
+constexpr int16_t SETTINGS_ROW_Y = 80;
+constexpr int16_t SETTINGS_ROW_STEP = 40;
+constexpr int16_t SETTINGS_BAR_X = 160;
+constexpr int16_t SETTINGS_BAR_W = 132;
+
+void drawSettingsRow(uint8_t index) {
+  if (index >= SETTINGS_ROWS) return;
+  const int16_t y = SETTINGS_ROW_Y + index * SETTINGS_ROW_STEP;
+  const bool selected = index == settingsSelection;
+  display.fillRect(14, y - 4, 292, SETTINGS_ROW_STEP - 6, COLOR_BLACK);
+  if (selected) display.fillRoundRect(14, y - 4, 292, SETTINGS_ROW_STEP - 6, 3, COLOR_SURFACE_2);
+  const uint16_t labelColor = selected ? COLOR_TEXT : COLOR_MUTED;
+  const EricSettings::Values &v = EricSettings::current();
+  static const char *const LABELS[SETTINGS_ROWS] = {"SCREEN BRIGHTNESS", "KEYBOARD LIGHT", "VOLUME", "BATTERY"};
+  text(labelColor, 1, 22, y, selected && index < SETTINGS_EDITABLE_ROWS ? ">" : " ");
+  text(labelColor, 1, 34, y, LABELS[index]);
+
+  char value[24];
+  uint8_t level = 0;
+  uint8_t maxLevel = 1;
+  if (index == 0) { level = v.brightness; maxLevel = EricSettings::BrightnessMax; snprintf(value, sizeof(value), "%u/%u", level, maxLevel); }
+  else if (index == 1) { level = v.keylight; maxLevel = EricSettings::KeylightMax; if (level) snprintf(value, sizeof(value), "%u/%u", level, maxLevel); else strcpy(value, "OFF"); }
+  else if (index == 2) { level = v.volume; maxLevel = EricSettings::VolumeMax; if (level) snprintf(value, sizeof(value), "%u/%u", level, maxLevel); else strcpy(value, "MUTE"); }
+  else {
+    if (batteryPercent < 0) strcpy(value, "NOT REPORTED");
+    else snprintf(value, sizeof(value), "%d%%%s", batteryPercent, batteryCharging ? " CHARGING" : "");
+    level = batteryPercent < 0 ? 0 : static_cast<uint8_t>(batteryPercent);
+    maxLevel = 100;
+  }
+  text(labelColor, 1, SETTINGS_BAR_X, y, value);
+  const int16_t barY = y + 14;
+  display.drawRect(SETTINGS_BAR_X, barY, SETTINGS_BAR_W, 8, COLOR_ACCENT_DARK);
+  const int16_t fill = static_cast<int16_t>((level * (SETTINGS_BAR_W - 4)) / maxLevel);
+  if (fill > 0) display.fillRect(SETTINGS_BAR_X + 2, barY + 2, fill, 4, selected ? COLOR_ACCENT : COLOR_MUTED);
+}
+
+void drawSettings() {
+  display.fillScreen(COLOR_BG);
+  drawTopBar("S.Y.S.T.E.M.", "SETTINGS");
+  for (uint8_t i = 0; i < SETTINGS_ROWS; ++i) drawSettingsRow(i);
+  text(COLOR_MUTED, 1, 22, SETTINGS_ROW_Y + SETTINGS_ROWS * SETTINGS_ROW_STEP + 2,
+       sdReady ? "SAVED TO /ERIC/SETTINGS.CFG ON BACK" : "NO SD CARD - CHANGES LAST UNTIL POWER OFF");
+  drawFooter("UP/DOWN CHOOSE  LEFT/RIGHT ADJUST  BACK SAVE");
+}
+
+void handleSystemKey(uint8_t key) {
+  if (!systemSettingsOpen) {
+    if (key == KEY_ENTER || key == 0x0D || key == KEY_JOY_CENTER) {
+      systemSettingsOpen = true;
+      settingsSelection = 0;
+      drawSettings();
+    } else if (key == KEY_BACK) {
+      goBack();
+    }
+    return;
+  }
+  if (key == KEY_BACK) {
+    EricSettings::save();
+    systemSettingsOpen = false;
+    drawSystemInfo();
+    return;
+  }
+  if (key == KEY_UP || key == KEY_JOY_UP || key == KEY_DOWN || key == KEY_JOY_DOWN) {
+    const uint8_t previous = settingsSelection;
+    const bool up = key == KEY_UP || key == KEY_JOY_UP;
+    if (up && settingsSelection) --settingsSelection;
+    else if (!up && settingsSelection + 1 < SETTINGS_EDITABLE_ROWS) ++settingsSelection;
+    if (previous != settingsSelection) { drawSettingsRow(previous); drawSettingsRow(settingsSelection); }
+    return;
+  }
+  const bool left = key == KEY_LEFT || key == KEY_JOY_LEFT;
+  const bool right = key == KEY_RIGHT || key == KEY_JOY_RIGHT;
+  if (!left && !right) return;
+  EricSettings::Values &v = EricSettings::current();
+  // Changes apply at once so they can be judged; they are written to the card on BACK.
+  if (settingsSelection == 0) {
+    if (left && v.brightness > EricSettings::BrightnessMin) --v.brightness;
+    else if (right && v.brightness < EricSettings::BrightnessMax) ++v.brightness;
+    EricSettings::applyBrightness();
+  } else if (settingsSelection == 1) {
+    if (left && v.keylight) --v.keylight;
+    else if (right && v.keylight < EricSettings::KeylightMax) ++v.keylight;
+    EricSettings::applyKeylight();
+  } else if (settingsSelection == 2) {
+    if (left && v.volume) --v.volume;
+    else if (right && v.volume < EricSettings::VolumeMax) ++v.volume;
+    EricSettings::applyVolume();
+  }
+  drawSettingsRow(settingsSelection);
 }
 
 void drawScratchpadBody() {
@@ -3755,7 +3899,7 @@ void switchApp(AppId next) {
   activeApp = next;
   if (next == AppId::Home) drawHome();
   else if (next == AppId::Shell) drawShell();
-  else if (next == AppId::SystemInfo) drawSystemInfo();
+  else if (next == AppId::SystemInfo) { systemSettingsOpen = false; drawSystemInfo(); }
   else if (next == AppId::Scratchpad) drawScratchpad();
   else if (next == AppId::Explorer) drawExplorer();
   else if (next == AppId::Tracks) drawTracksWorkspace();
@@ -4630,6 +4774,9 @@ void setup() {
   display.setTextWrap(false);
   
   sdReady = EricStorage::begin();
+  // Needs Wire1 (keyboard controller) for the backlights; volume applies to the
+  // audio outputs whenever they are set up.
+  EricSettings::load();
   EricAudio::begin();
   EricRadio::begin();
   EricGameBoy::begin(&display);
@@ -4687,6 +4834,7 @@ void loop() {
   if (activeApp != AppId::GameBoy) {
     serviceWirelessStatusIcon();
     serviceStorageStatus();
+    serviceBatteryStatus();
   }
   
   
@@ -4836,6 +4984,10 @@ void loop() {
   }
   if (activeApp == AppId::GameBoy) {
     handleGameKey(key);
+    return;
+  }
+  if (activeApp == AppId::SystemInfo) {
+    handleSystemKey(key);
     return;
   }
   

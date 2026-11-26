@@ -1,5 +1,6 @@
 #include "audio_engine.h"
 #include "eric_config.h"
+#include "settings.h"
 
 namespace EricAudioEngine {
 namespace {
@@ -18,7 +19,7 @@ AudioOutputPWM &synthOutput() { return sharedSynthOutput; }
 bool prepareSynthOutput() {
   if (!synthOutputConfigured) {
     sharedSynthOutput.SetPinout(EricConfig::AudioLeft, EricConfig::AudioRight);
-    sharedSynthOutput.SetGain(0.80f);
+    sharedSynthOutput.SetGain(EricSettings::volumeGain());
     
     sharedSynthOutput.setBuffers(8, 64);
     synthOutputConfigured = true;
@@ -50,7 +51,7 @@ bool prepareOutput() {
   
   if (!outputConfigured) {
     sharedOutput.SetPinout(EricConfig::AudioLeft, EricConfig::AudioRight);
-    sharedOutput.SetGain(0.80f);
+    sharedOutput.SetGain(EricSettings::volumeGain());
     outputConfigured = true;
   }
   return true;
