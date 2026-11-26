@@ -3727,6 +3727,19 @@ void weatherTenths(char *out, size_t outSize, int16_t tenths, char unit) {
 
 
 
+// Open-Meteo is always asked for Fahrenheit; Celsius is converted for display, so
+// switching units needs no new fetch. Saved as UNITS= in WEATHER.CFG.
+bool weatherCelsius = false;
+
+int16_t weatherDisplayTenths(int16_t tenthsF) {
+  if (!weatherCelsius) return tenthsF;
+  return static_cast<int16_t>(lroundf((tenthsF - 320) * 5.0f / 9.0f));
+}
+
+char weatherUnitLetter() {
+  return weatherCelsius ? 'C' : 'F';
+}
+
 void weatherWholeDegrees(char *out, size_t outSize, int16_t tenths) {
   const int magnitude = tenths < 0 ? -static_cast<int>(tenths) : static_cast<int>(tenths);
   
@@ -3737,10 +3750,11 @@ void weatherWholeDegrees(char *out, size_t outSize, int16_t tenths) {
 
 void weatherConfigBuffer(char *out, size_t outSize) {
   snprintf(out, outSize,
-           "NAME=%s\nREGION=%s\nCOUNTRY=%s\nLAT=%.4f\nLON=%.4f\n", weatherPlace.name,
+           "NAME=%s\nREGION=%s\nCOUNTRY=%s\nLAT=%.4f\nLON=%.4f\nUNITS=%c\n", weatherPlace.name,
            weatherPlace.region, weatherPlace.country,
            static_cast<double>(weatherPlace.latitude),
-           static_cast<double>(weatherPlace.longitude));
+           static_cast<double>(weatherPlace.longitude),
+           weatherUnitLetter());
 }
 
 
@@ -3769,6 +3783,7 @@ void loadWeatherPlace() {
     else if (strncmp(line, "COUNTRY=", 8) == 0) snprintf(weatherPlace.country, sizeof(weatherPlace.country), "%s", line + 8);
     else if (strncmp(line, "LAT=", 4) == 0) { latitude = atof(line + 4); sawLatitude = true; }
     else if (strncmp(line, "LON=", 4) == 0) { longitude = atof(line + 4); sawLongitude = true; }
+    else if (strncmp(line, "UNITS=", 6) == 0) weatherCelsius = line[6] == 'C' || line[6] == 'c';
     line = end != nullptr ? end + 1 : nullptr;
   }
   
@@ -3958,8 +3973,8 @@ void drawWeatherTile(uint8_t index, const WeatherDay &day, bool today) {
   text(COLOR_MUTED, 1, x + 3, y + 20, tag);
 
   char high[6], low[6];
-  weatherWholeDegrees(high, sizeof(high), day.highF);
-  weatherWholeDegrees(low, sizeof(low), day.lowF);
+  weatherWholeDegrees(high, sizeof(high), weatherDisplayTenths(day.highF));
+  weatherWholeDegrees(low, sizeof(low), weatherDisplayTenths(day.lowF));
   text(COLOR_TEXT, 2, x + 3, y + 40, high);
   text(COLOR_MUTED, 1, x + 3, y + 62, low);
 
@@ -4010,14 +4025,14 @@ void drawWeatherNow() {
   
   drawRoundedPanel(SAFE_LEFT + 2, 58, 150, 108, COLOR_SURFACE, COLOR_ACCENT_DARK);
   char now[8];
-  weatherTenths(now, sizeof(now), report.now.temperatureF, 'F');
+  weatherTenths(now, sizeof(now), weatherDisplayTenths(report.now.temperatureF), weatherUnitLetter());
   text(COLOR_TEXT, 3, SAFE_LEFT + 12, 68, now);
   char label[30];
   clippedText(label, sizeof(label), weatherCodeLabel(report.now.code), 21);
   text(COLOR_ACCENT, 1, SAFE_LEFT + 12, 108, label);
   char line[20];
   if (report.now.feelsLikeF != report.now.temperatureF) {
-    weatherTenths(line, sizeof(line), report.now.feelsLikeF, 'F');
+    weatherTenths(line, sizeof(line), weatherDisplayTenths(report.now.feelsLikeF), weatherUnitLetter());
     char feels[20];
     snprintf(feels, sizeof(feels), "FEELS %s", line);
     text(COLOR_MUTED, 1, SAFE_LEFT + 12, 126, feels);
@@ -4057,7 +4072,7 @@ void drawWeatherNow() {
   for (uint8_t i = 0; i < report.dayCount && i < WEATHER_DAYS; ++i) {
     drawWeatherTile(i, report.days[i], i == 0);
   }
-  drawFooter("ENTER NEW CITY   F1 REFRESH   BACK DASHBOARD");
+  drawFooter("ENTER NEW CITY  F1 REFRESH  U C/F  BACK DASHBOARD");
 }
 
 void drawWeatherWorkspace() {
@@ -4246,6 +4261,12 @@ void handleWeatherKey(uint8_t key) {
   if (key == KEY_BACK) { switchApp(AppId::Home); return; }
   if (key == KEY_F1) {
     if (weatherHasPlace) startWeatherFetch();
+    drawWeatherWorkspace();
+    return;
+  }
+  if (key == 'u' || key == 'U') {
+    weatherCelsius = !weatherCelsius;
+    saveWeatherPlace();
     drawWeatherWorkspace();
     return;
   }

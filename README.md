@@ -62,6 +62,8 @@ under [Building from source](#building-from-source).
 - **S.T.O.R.M.** — *Standard Temperature & Overcast Radar Module*. City lookup and a
   seven-day forecast using the keyless Open-Meteo endpoints. A real clock is required for
   certificate validation, so the firmware starts NTP before each weather request.
+  Press **U** on the forecast to switch between °F and °C; the choice is saved in
+  `/ERIC/WEATHER.CFG`.
 - **T.R.A.C.K.S.** — a 6-track, 16-step sequencer with a dedicated synth PWM output.
 - **A.D.D.** — arithmetic decoder/device with a clipped function graph.
 - **W.I.F.I.** — network setup and phone file transfer.
