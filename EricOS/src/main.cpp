@@ -910,12 +910,12 @@ void drawSettingsRow(uint8_t index) {
   if (index == 0) { level = v.brightness; maxLevel = EricSettings::BrightnessMax; snprintf(value, sizeof(value), "%u/%u", level, maxLevel); }
   else if (index == 1) {
     maxLevel = EricSettings::KeylightMax;
-    if (!EricBoard::hasKeyboardLight()) strcpy(value, "NEEDS NEWER FIRMWARE");
+    if (!EricBoard::hasKeyboardLight()) strcpy(value, "UPDATE CONTROLLER FW");
     else { level = v.keylight; if (level) snprintf(value, sizeof(value), "%u/%u", level, maxLevel); else strcpy(value, "OFF"); }
   }
   else if (index == 2) { level = v.volume; maxLevel = EricSettings::VolumeMax; if (level) snprintf(value, sizeof(value), "%u/%u", level, maxLevel); else strcpy(value, "MUTE"); }
   else {
-    if (!EricBoard::hasBattery()) strcpy(value, "NEEDS NEWER FIRMWARE");
+    if (!EricBoard::hasBattery()) strcpy(value, "UPDATE CONTROLLER FW");
     else if (batteryPercent < 0) strcpy(value, "NOT REPORTED");
     else snprintf(value, sizeof(value), "%d%%%s", batteryPercent, batteryCharging ? " CHARGING" : "");
     level = batteryPercent < 0 ? 0 : static_cast<uint8_t>(batteryPercent);
@@ -948,14 +948,17 @@ void drawSettingsStatus() {
 void drawControllerFirmware() {
   char line[52];
   const EricBoard::Firmware fw = EricBoard::firmware();
-  if (fw == EricBoard::Firmware::NoAnswer) strcpy(line, "CONTROLLER FIRMWARE: NOT ANSWERING");
-  else if (fw == EricBoard::Firmware::Original) strcpy(line, "CONTROLLER FIRMWARE: ORIGINAL (MAR 2025)");
+  // Old or silent controllers keep working (keys, screen brightness, volume); the
+  // keyboard light and battery need the newer controller firmware, so ask for it.
+  const bool needsUpdate = fw != EricBoard::Firmware::Newer;
+  if (fw == EricBoard::Firmware::NoAnswer) strcpy(line, "CONTROLLER NOT ANSWERING - UPDATE FIRMWARE");
+  else if (fw == EricBoard::Firmware::Original) strcpy(line, "PLEASE UPDATE PICOCALC CONTROLLER FIRMWARE");
   else if (EricBoard::firmwareVersion()) snprintf(line, sizeof(line), "CONTROLLER FIRMWARE: V%u.%u",
                                                   EricBoard::firmwareVersion() >> 4, EricBoard::firmwareVersion() & 0x0F);
   else strcpy(line, "CONTROLLER FIRMWARE: 2025 UPDATE");
   const int16_t y = SETTINGS_ROW_Y + SETTINGS_ROWS * SETTINGS_ROW_STEP + 30;
   display.fillRect(14, y - 2, 292, 12, COLOR_BLACK);
-  text(COLOR_MUTED, 1, 22, y, line);
+  text(needsUpdate ? COLOR_TEXT : COLOR_MUTED, 1, 22, y, line);
 }
 
 void drawSettings() {
