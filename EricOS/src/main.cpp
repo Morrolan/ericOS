@@ -3938,7 +3938,8 @@ void drawWeatherTile(uint8_t index, const WeatherDay &day, bool today) {
   constexpr int16_t tileWidth = 41;
   constexpr int16_t tileGap = 2;
   const int16_t x = SAFE_LEFT + 2 + static_cast<int16_t>(index) * (tileWidth + tileGap);
-  constexpr int16_t y = 176;
+  // Starts below the "NEXT 7 DAYS" label (y 170, 8 px tall); ends at 280, clear of the footer rule at 286.
+  constexpr int16_t y = 182;
   constexpr int16_t h = 98;
   display.fillRect(x, y, tileWidth, h, COLOR_SURFACE);
   
