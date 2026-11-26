@@ -179,6 +179,7 @@ void drawBatteryStatusIcon();
 void serviceBatteryStatus();
 void drawSettings();
 void drawSettingsRow(uint8_t index);
+void drawSettingsStatus();
 void handleSystemKey(uint8_t key);
 void drawFooter(const char *value);
 void drawBootScreen();
@@ -980,10 +981,44 @@ void drawSettingsRow(uint8_t index) {
   if (fill > 0) display.fillRect(SETTINGS_BAR_X + 2, barY + 2, fill, 4, selected ? COLOR_ACCENT : COLOR_MUTED);
 }
 
+// One line under the rows: what the keyboard controller reported after the last
+// backlight change, so a setting that does not take can be told apart from one
+// the controller refused.
+void drawSettingsStatus() {
+  const int16_t y = SETTINGS_ROW_Y + SETTINGS_ROWS * SETTINGS_ROW_STEP + 16;
+  display.fillRect(14, y - 2, 292, 12, COLOR_BLACK);
+  const int reply = EricSettings::lastControllerReply();
+  char line[48];
+  if (reply < 0) snprintf(line, sizeof(line), "KEYBOARD CONTROLLER DID NOT ANSWER");
+  else snprintf(line, sizeof(line), "CONTROLLER REPORTS PWM %d", reply);
+  text(reply < 0 ? COLOR_TEXT : COLOR_MUTED, 1, 22, y, line);
+}
+
+// Raw replies from the keyboard controller for its version, screen backlight,
+// keyboard backlight and battery registers ("--" = no reply). Current PicoCalc
+// firmware answers [register, value]; anything else shows up here.
+void drawControllerDump() {
+  static const uint8_t REGS[] = {0x01, 0x05, 0x0A, 0x0B};
+  char line[56] = "I2C";
+  for (uint8_t reg : REGS) {
+    uint8_t a = 0, b = 0;
+    char part[12];
+    if (EricBoard::readRaw(reg, a, b)) snprintf(part, sizeof(part), " %02X:%02X%02X", reg, a, b);
+    else snprintf(part, sizeof(part), " %02X:----", reg);
+    strncat(line, part, sizeof(line) - strlen(line) - 1);
+    delay(2);
+  }
+  const int16_t y = SETTINGS_ROW_Y + SETTINGS_ROWS * SETTINGS_ROW_STEP + 30;
+  display.fillRect(14, y - 2, 292, 12, COLOR_BLACK);
+  text(COLOR_MUTED, 1, 22, y, line);
+}
+
 void drawSettings() {
   display.fillScreen(COLOR_BG);
   drawTopBar("S.Y.S.T.E.M.", "SETTINGS");
   for (uint8_t i = 0; i < SETTINGS_ROWS; ++i) drawSettingsRow(i);
+  drawSettingsStatus();
+  drawControllerDump();
   text(COLOR_MUTED, 1, 22, SETTINGS_ROW_Y + SETTINGS_ROWS * SETTINGS_ROW_STEP + 2,
        sdReady ? "SAVED TO /ERIC/SETTINGS.CFG ON BACK" : "NO SD CARD - CHANGES LAST UNTIL POWER OFF");
   drawFooter("UP/DOWN CHOOSE  LEFT/RIGHT ADJUST  BACK SAVE");
@@ -1023,10 +1058,14 @@ void handleSystemKey(uint8_t key) {
     if (left && v.brightness > EricSettings::BrightnessMin) --v.brightness;
     else if (right && v.brightness < EricSettings::BrightnessMax) ++v.brightness;
     EricSettings::applyBrightness();
+    drawSettingsStatus();
+    drawControllerDump();
   } else if (settingsSelection == 1) {
     if (left && v.keylight) --v.keylight;
     else if (right && v.keylight < EricSettings::KeylightMax) ++v.keylight;
     EricSettings::applyKeylight();
+    drawSettingsStatus();
+    drawControllerDump();
   } else if (settingsSelection == 2) {
     if (left && v.volume) --v.volume;
     else if (right && v.volume < EricSettings::VolumeMax) ++v.volume;
@@ -4798,6 +4837,9 @@ void setup() {
   EricWifiConfig::load();
   startAutoJoin(0);
   drawBootScreen();
+  // Again after the boot screen's pause, in case the keyboard controller was still
+  // starting up (and set its own levels) when the first attempt went out.
+  EricSettings::applyAll();
   switchApp(AppId::Home);
 }
 
