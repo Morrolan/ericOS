@@ -27,12 +27,12 @@
 
 
 
-enum class AppId : uint8_t { Home, Shell, SystemInfo, Scratchpad, Explorer, ImageViewer, AudioPlayer, Radio, GameBoy, Network, Calculator, Weather, Tracks }; 
+enum class AppId : uint8_t { Home, Shell, SystemInfo, Scratchpad, Explorer, ImageViewer, AudioPlayer, Radio, GameBoy, Network, Calculator, Weather, Tracks, Web }; 
 
 // Short names for the diagnostics logs, in AppId order.
-const char *const APP_LOG_NAMES[] = {"HOME", "SHELL", "SYSTEM", "MEMO", "FILES", "IMAGE", "SOUND", "RADIO", "GAME", "WIFI", "ADD", "STORM", "TRACKS"};
+const char *const APP_LOG_NAMES[] = {"HOME", "SHELL", "SYSTEM", "MEMO", "FILES", "IMAGE", "SOUND", "RADIO", "GAME", "WIFI", "ADD", "STORM", "TRACKS", "WEB"};
 
-enum class HomeTile : uint8_t { Shell = 0, Explorer = 1, AudioPlayer = 2, Radio = 3, Scratchpad = 4, GameBoy = 5, System = 6, Network = 7, Calculator = 8, Weather = 9, Tracks = 10 };
+enum class HomeTile : uint8_t { Shell = 0, Explorer = 1, AudioPlayer = 2, Radio = 3, Scratchpad = 4, GameBoy = 5, System = 6, Network = 7, Calculator = 8, Weather = 9, Tracks = 10, Web = 11 };
 
 
 
@@ -143,6 +143,7 @@ void serviceWeather();
 void drawBrowserWorkspace();
 void handleBrowserKey(uint8_t key);
 void serviceBrowser();
+void stopBrowserFetch();
 void drawNetworkPasswordInput();
 void drawNetworkRow(uint8_t index);
 void drawNetworkSelection(uint8_t previous);
@@ -835,11 +836,11 @@ void drawHomeTile(HomeTile tile, int16_t x, int16_t y, int16_t w, int16_t h, con
 
 
 
-constexpr uint8_t HOME_TILE_COUNT = 11;
+constexpr uint8_t HOME_TILE_COUNT = 12;
 static const HomeTile HOME_CAROUSEL_ORDER[HOME_TILE_COUNT] = {
   HomeTile::Network, HomeTile::Radio, HomeTile::AudioPlayer, HomeTile::GameBoy,
   HomeTile::Calculator, HomeTile::Scratchpad, HomeTile::Explorer,
-  HomeTile::System, HomeTile::Shell, HomeTile::Weather, HomeTile::Tracks
+  HomeTile::System, HomeTile::Shell, HomeTile::Weather, HomeTile::Tracks, HomeTile::Web
 };
 
 uint8_t homeCarouselIndex(HomeTile tile) {
@@ -876,9 +877,9 @@ constexpr int16_t HOME_TILE_Y = HOME_CAPTION_Y + HOME_CAPTION_H + HOME_CAPTION_G
 
 void drawHomeSelection() {
   static const char *icons[] = {">_", "[]", ">))", "()", "*", "GB", "i", "~", "f(x)", "ST", "TR", "</>"};
-  static const char *names[] = {"S.H.E.L.L.", "F.I.L.E.S.", "S.O.U.N.D.", "R.A.D.I.O.", "M.E.M.O.", "G.A.M.E.", "S.Y.S.T.E.M.", "W.I.F.I.", "A.D.D.", "S.T.O.R.M.", "T.R.A.C.K.S"};
-  static const char *details[] = {"Somehow Handling Every", "Folder Inspection & Location", "System Operated Universal", "Really Awesome Digital", "Mistakes Eventually", "Generating Absolutely Minimal", "Super Young System That", "Wacky Internet", "Arithmetic Decoder", "Standard Temperature &", "Tones Rhythms And"};
-  static const char *detailLines2[] = {"Line Literally", "Execution Scanner", "Noise Dispenser", "Internet Output", "Manifest Otherwise", "Emulation", "Electronically Manages", "Frequencing Invention", "Device", "Overcast Radar Module", "Classic Keys Synth"};
+  static const char *names[] = {"S.H.E.L.L.", "F.I.L.E.S.", "S.O.U.N.D.", "R.A.D.I.O.", "M.E.M.O.", "G.A.M.E.", "S.Y.S.T.E.M.", "W.I.F.I.", "A.D.D.", "S.T.O.R.M.", "T.R.A.C.K.S", "W.E.B."};
+  static const char *details[] = {"Somehow Handling Every", "Folder Inspection & Location", "System Operated Universal", "Really Awesome Digital", "Mistakes Eventually", "Generating Absolutely Minimal", "Super Young System That", "Wacky Internet", "Arithmetic Decoder", "Standard Temperature &", "Tones Rhythms And", "Wonderfully Elementary"};
+  static const char *detailLines2[] = {"Line Literally", "Execution Scanner", "Noise Dispenser", "Internet Output", "Manifest Otherwise", "Emulation", "Electronically Manages", "Frequencing Invention", "Device", "Overcast Radar Module", "Classic Keys Synth", "Browser"};
   const uint8_t carouselCurrent = homeCarouselIndex(selectedTile);
   const uint8_t carouselBefore = (carouselCurrent + HOME_TILE_COUNT - 1) % HOME_TILE_COUNT;
   const uint8_t carouselAfter = (carouselCurrent + 1) % HOME_TILE_COUNT;
@@ -4013,6 +4014,7 @@ void openSelectedTile() {
   else if (selectedTile == HomeTile::Network) openNetworkWorkspace();
   else if (selectedTile == HomeTile::Weather) openWeatherWorkspace();
   else if (selectedTile == HomeTile::Tracks) switchApp(AppId::Tracks);
+  else if (selectedTile == HomeTile::Web) switchApp(AppId::Web);
   else switchApp(AppId::SystemInfo);
 }
 
@@ -4044,6 +4046,7 @@ void switchApp(AppId next) {
   
   
   if (activeApp == AppId::Weather && next != AppId::Weather) EricWeather::abort();
+  if (activeApp == AppId::Web && next != AppId::Web) stopBrowserFetch();
   
   if (next != activeApp) previousApp = activeApp;
   activeApp = next;
@@ -4053,6 +4056,7 @@ void switchApp(AppId next) {
   else if (next == AppId::Scratchpad) drawScratchpad();
   else if (next == AppId::Explorer) drawExplorer();
   else if (next == AppId::Tracks) drawTracksWorkspace();
+  else if (next == AppId::Web) drawBrowserWorkspace();
   else if (next == AppId::ImageViewer) {
     if (EricBmp::isOpen()) drawBmpViewer();
     else drawJpegViewer();
@@ -4702,232 +4706,214 @@ char browserPage[BROWSER_PAGE_CAP] = "";
 size_t browserPageLen = 0;
 WiFiClient browserClient;
 uint32_t browserStartTime = 0;
+uint16_t browserScroll = 0;      // first page line shown
+uint16_t browserLineCount = 0;   // lines in the page, counted while drawing
+
+constexpr int16_t BROWSER_TEXT_LEFT = 16;
+constexpr int16_t BROWSER_TEXT_TOP = 62;
+constexpr int16_t BROWSER_LINE_H = 12;
+constexpr uint8_t BROWSER_ROWS = 18;            // 62 + 18 * 12 = 278, above the footer
+constexpr uint8_t BROWSER_COLUMNS = 48;         // 288-pixel panel, 6-pixel font
+
+// Lays the page out as text: tags are dropped, CR/LF break lines and long lines wrap.
+// Draws the rows from browserScroll on and counts every line, for scrolling.
+void drawBrowserPage() {
+  display.fillRect(BROWSER_TEXT_LEFT, BROWSER_TEXT_TOP, 288, BROWSER_ROWS * BROWSER_LINE_H, COLOR_BG);
+  size_t i = 0;
+  // Skip the HTTP response headers.
+  if (browserPageLen >= 4 && strncmp(browserPage, "HTTP", 4) == 0) {
+    while (i + 3 < browserPageLen && !(browserPage[i] == '\r' && browserPage[i+1] == '\n' && browserPage[i+2] == '\r' && browserPage[i+3] == '\n')) i++;
+    i = i + 3 < browserPageLen ? i + 4 : browserPageLen;
+  }
+  uint16_t line = 0;
+  uint8_t column = 0;
+  bool lineHasText = false;
+  display.setTextColor(COLOR_TEXT);
+  display.setTextSize(1);
+  auto newLine = [&]() {
+    // Collapse runs of empty lines, which HTML is full of once tags are gone.
+    if (lineHasText) { ++line; lineHasText = false; }
+    column = 0;
+  };
+  for (; i < browserPageLen; ++i) {
+    char ch = browserPage[i];
+    if (ch == '<') {
+      while (i < browserPageLen && browserPage[i] != '>') i++;
+      continue;
+    }
+    if (ch == '\n') { newLine(); continue; }
+    if (ch == '\r') { if (i + 1 < browserPageLen && browserPage[i+1] == '\n') ++i; newLine(); continue; }
+    if (ch == '\t') ch = ' ';
+    if (ch < 32 || ch > 126) continue;
+    if (ch == ' ' && column == 0) continue;     // no leading spaces
+    if (column >= BROWSER_COLUMNS) {
+      ++line;
+      column = 0;
+      if (ch == ' ') continue;
+    }
+    if (line >= browserScroll && line < browserScroll + BROWSER_ROWS) {
+      display.setCursor(BROWSER_TEXT_LEFT + column * 6, BROWSER_TEXT_TOP + (line - browserScroll) * BROWSER_LINE_H);
+      display.print(ch);
+    }
+    ++column;
+    lineHasText = true;
+  }
+  browserLineCount = line + (lineHasText ? 1 : 0);
+}
+
+void drawBrowserUrlBar() {
+  constexpr int16_t centerY = 150;
+  drawRoundedPanel(16, centerY - 18, 288, 36, COLOR_SURFACE, COLOR_ACCENT_DARK);
+  char bar[24] = {};
+  uint8_t start = 0;
+  if (browserUrlLength > 22) start = browserUrlLength - 22;
+  for (uint8_t i = 0; i < 22 && (start + i) < browserUrlLength; ++i) bar[i] = browserUrl[start + i];
+  text(COLOR_TEXT, 1, 26, centerY - 4, bar);
+  const int16_t cursorX = 26 + (browserUrlLength - start) * 6;
+  display.fillRect(cursorX, centerY - 6, 5, 12, COLOR_ACCENT);
+  display.fillRect(16, centerY + 36, 288, 10, COLOR_BG);
+  text(COLOR_MUTED, 1, 16, centerY + 36, browserStatus);
+}
 
 void drawBrowserWorkspace() {
   display.fillScreen(COLOR_BG);
-  drawTopBar("W.E.B", "BROWSER");
-  
+  drawTopBar("W.E.B.", "BROWSER");
   if (browserMode == BrowserMode::Search) {
-    const int centerY = 150;
-    text(COLOR_ACCENT, 1, 60, centerY - 40, "ENTER URL OR SEARCH");
-    drawRoundedPanel(16, centerY - 18, 288, 36, COLOR_SURFACE, COLOR_ACCENT_DARK);
-    char bar[24] = {};
-    uint8_t start = 0;
-    if (browserUrlLength > 22) start = browserUrlLength - 22;
-    for (uint8_t i = 0; i < 22 && (start + i) < browserUrlLength; ++i) bar[i] = browserUrl[start + i];
-    bar[23] = '\0';
-    text(COLOR_TEXT, 1, 26, centerY - 8, bar);
-    const int cursorX = 26 + ((browserUrlLength - start) * 6);
-    if ((millis() / 500) % 2 == 0) display.fillRect(cursorX, centerY - 12, 6, 24, COLOR_ACCENT);
-    text(COLOR_MUTED, 1, 16, centerY + 40, browserStatus);
-    text(COLOR_MUTED, 1, 16, 290, "ENTER GO  DEL ERASE  BACK HOME");
+    text(COLOR_ACCENT, 1, 16, 110, "ENTER A WEB ADDRESS (PLAIN HTTP ONLY)");
+    drawBrowserUrlBar();
+    drawFooter("ENTER GO  DEL ERASE  BACK HOME");
   } else if (browserMode == BrowserMode::Loading) {
-    text(COLOR_ACCENT, 1, 90, 150, "LOADING...");
-    text(COLOR_MUTED, 1, 16, 290, "BACK CANCEL");
-  } else if (browserMode == BrowserMode::Viewing) {
-    
-    display.fillRect(16, 90, 288, 192, COLOR_BG);
-    
-    int16_t y = 90;
-    int16_t x = 16;
-    // 6x8 font in a 288-pixel panel: wrap after 48 characters.
-    constexpr int16_t right = 16 + 288 - 6;
-    size_t i = 0;
-    
-    if (strncmp(browserPage, "HTTP", 4) == 0) {
-      while (i < browserPageLen - 3 && !(browserPage[i] == '\r' && browserPage[i+1] == '\n' && browserPage[i+2] == '\r' && browserPage[i+3] == '\n')) i++;
-      if (i < browserPageLen - 3) i += 4;
-    }
-    while (i < browserPageLen && y < 280) {
-      if (browserPage[i] == '<') {
-        while (i < browserPageLen && browserPage[i] != '>') i++;
-        if (i < browserPageLen) i++;
-        continue;
-      }
-      if (browserPage[i] == '\n') {
-        x = 16;
-        y += 12;
-        i++;
-        continue;
-      }
-      if (browserPage[i] == '\r') {
-        if (i + 1 < browserPageLen && browserPage[i+1] == '\n') i++;
-        x = 16;
-        y += 12;
-        i++;
-        continue;
-      }
-      const char ch = browserPage[i] == '\t' ? ' ' : browserPage[i];
-      if (ch >= 32 && ch <= 126) {
-        if (x > right) {
-          x = 16;
-          y += 12;
-          if (y >= 280) break;
-        }
-        if (ch != ' ' || x != 16) {   // no leading space on a wrapped line
-          display.setTextColor(COLOR_TEXT);
-          display.setTextSize(1);
-          display.setCursor(x, y);
-          char c[2] = {ch, '\0'};
-          display.print(c);
-          x += 6;
-        }
-      }
-      i++;
-    }
-    text(COLOR_MUTED, 1, 16, 290, "BACK HOME");
+    text(COLOR_ACCENT, 1, 16, 110, "LOADING...");
+    text(COLOR_MUTED, 1, 16, 130, browserStatus);
+    drawFooter("BACK CANCEL");
+  } else {
+    drawBrowserPage();
+    drawFooter("UP/DOWN SCROLL  BACK NEW ADDRESS");
   }
+}
+
+void stopBrowserFetch() {
+  if (browserClient.connected()) browserClient.stop();
+  browserMode = BrowserMode::Search;
+}
+
+void setBrowserStatus(const char *message) {
+  strncpy(browserStatus, message, sizeof(browserStatus) - 1);
+  browserStatus[sizeof(browserStatus) - 1] = '\0';
 }
 
 void startBrowserFetch() {
   if (browserUrlLength == 0) return;
+  if (strncmp(browserUrl, "https://", 8) == 0) {
+    // No TLS on this firmware: say so rather than sending plain HTTP to port 80.
+    setBrowserStatus("HTTPS IS NOT SUPPORTED - USE HTTP://");
+    drawBrowserUrlBar();
+    return;
+  }
+  if (WiFi.status() != WL_CONNECTED) {
+    setBrowserStatus("CONNECT W.I.F.I. FIRST");
+    drawBrowserUrlBar();
+    return;
+  }
+  // [http://]host[:port][/path]
+  const char *p = strncmp(browserUrl, "http://", 7) == 0 ? browserUrl + 7 : browserUrl;
+  char host[64] = "";
+  uint8_t hostLength = 0;
+  while (*p && *p != '/' && *p != ':' && hostLength < sizeof(host) - 1) host[hostLength++] = *p++;
+  host[hostLength] = '\0';
+  uint16_t port = 80;
+  if (*p == ':') {
+    port = static_cast<uint16_t>(strtoul(p + 1, nullptr, 10));
+    while (*p && *p != '/') ++p;
+  }
+  const char *path = *p == '/' ? p : "/";
+  if (hostLength == 0 || port == 0) {
+    setBrowserStatus("THAT ADDRESS LOOKS WRONG");
+    drawBrowserUrlBar();
+    return;
+  }
+
   browserMode = BrowserMode::Loading;
   browserPageLen = 0;
   browserPage[0] = '\0';
-  snprintf(browserStatus, sizeof(browserStatus), "CONNECTING...");
+  browserScroll = 0;
+  snprintf(browserStatus, sizeof(browserStatus), "CONNECTING TO %s", host);
   drawBrowserWorkspace();
-  
-  char url[128] = {0};
-  if (strncmp(browserUrl, "http://", 7) == 0 || strncmp(browserUrl, "https://", 8) == 0) {
-    strncpy(url, browserUrl, 127);
-    url[127] = '\0';
-  } else {
-    strcpy(url, "http://");
-    strncat(url, browserUrl, 120);
-  }
-  
-  char host[64] = "";
-  const char *p = strstr(url, "://");
-  if (p) p += 3;
-  else p = url;
-  int hi = 0;
-  while (*p && *p != '/' && *p != ':' && hi < 63) {
-    if ((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') || *p == '.' || *p == '-') {
-      host[hi++] = *p;
-    } else break;
-    p++;
-  }
-  host[hi] = '\0';
-  
-  snprintf(browserStatus, sizeof(browserStatus), "CONNECTING %s", host);
-  drawBrowserWorkspace();
-  
-  if (WiFi.status() == WL_CONNECTED && browserClient.connect(host, 80)) {
-    snprintf(browserStatus, sizeof(browserStatus), "GETTING...");
-    drawBrowserWorkspace();
-    browserClient.print("GET ");
-    const char *pathStart = strchr(strstr(url, "://") ? strstr(url, "://") + 3 : url, '/');
-    if (pathStart) browserClient.print(pathStart);
-    else browserClient.print("/");
-    browserClient.print(" HTTP/1.0\r\nHost: ");
-    browserClient.print(host);
-    browserClient.print("\r\nUser-Agent: E.R.I.C-Pico/1.0\r\nConnection: close\r\n\r\n");
-    browserStartTime = millis();
-    browserMode = BrowserMode::Loading;
-  } else {
-    snprintf(browserStatus, sizeof(browserStatus), "CONNECTION FAILED");
+  if (!browserClient.connect(host, port)) {
     browserMode = BrowserMode::Search;
+    setBrowserStatus("CONNECTION FAILED");
     drawBrowserWorkspace();
+    return;
   }
+  browserClient.print("GET ");
+  browserClient.print(path);
+  browserClient.print(" HTTP/1.0\r\nHost: ");
+  browserClient.print(host);
+  browserClient.print("\r\nUser-Agent: E.R.I.C-Pico/1.0\r\nConnection: close\r\n\r\n");
+  browserStartTime = millis();
+}
+
+void finishBrowserFetch() {
+  browserClient.stop();
+  browserMode = BrowserMode::Viewing;
+  setBrowserStatus("ENTER A URL");
+  drawBrowserWorkspace();
 }
 
 void serviceBrowser() {
-  if (browserMode == BrowserMode::Loading) {
-    if (browserClient.connected()) {
-      while (browserClient.available() && browserPageLen < BROWSER_PAGE_CAP - 1) {
-        int c = browserClient.read();
-        if (c < 0) break;
-        browserPage[browserPageLen++] = (char)c;
-      }
-      browserPage[browserPageLen] = '\0';
-      if (millis() - browserStartTime > 8000) {
-        browserClient.stop();
-        browserMode = BrowserMode::Viewing;
-        drawBrowserWorkspace();
-      }
-    } else {
-      while (browserClient.available() && browserPageLen < BROWSER_PAGE_CAP - 1) {
-        int c = browserClient.read();
-        if (c < 0) break;
-        browserPage[browserPageLen++] = (char)c;
-      }
-      browserPage[browserPageLen] = '\0';
-      if (browserPageLen > 0 || millis() - browserStartTime > 2000) {
-        browserClient.stop();
-        browserMode = BrowserMode::Viewing;
-        drawBrowserWorkspace();
-      }
-    }
+  if (browserMode != BrowserMode::Loading || activeApp != AppId::Web) return;
+  while (browserClient.available() && browserPageLen < BROWSER_PAGE_CAP - 1) {
+    const int c = browserClient.read();
+    if (c < 0) break;
+    browserPage[browserPageLen++] = static_cast<char>(c);
+  }
+  browserPage[browserPageLen] = '\0';
+  // Done when the server closes, the buffer is full, or after 8 s.
+  if (browserPageLen >= BROWSER_PAGE_CAP - 1 || millis() - browserStartTime > 8000UL ||
+      (!browserClient.connected() && !browserClient.available())) {
+    finishBrowserFetch();
   }
 }
 
 void handleBrowserKey(uint8_t key) {
   if (key == KEY_BACK) {
-    if (browserMode == BrowserMode::Viewing || browserMode == BrowserMode::Loading) {
-      if (browserClient.connected()) browserClient.stop();
-      browserMode = BrowserMode::Search;
-      browserPageLen = 0;
-      browserPage[0] = '\0';
-      snprintf(browserStatus, sizeof(browserStatus), "ENTER A URL");
-      
-      display.fillRect(16, 132, 288, 36, COLOR_BG);
-      drawRoundedPanel(16, 130, 288, 36, COLOR_SURFACE, COLOR_ACCENT_DARK);
-      char bar[24] = {};
-      uint8_t start = 0;
-      if (browserUrlLength > 22) start = browserUrlLength - 22;
-      for (uint8_t i = 0; i < 22 && (start + i) < browserUrlLength; ++i) bar[i] = browserUrl[start + i];
-      bar[23] = '\0';
-      text(COLOR_TEXT, 1, 26, 134, bar);
-      text(COLOR_MUTED, 1, 16, 172, browserStatus);
-      text(COLOR_MUTED, 1, 16, 290, "ENTER GO  DEL ERASE  BACK HOME");
-      return;
-    }
-    switchApp(AppId::Home);
+    if (browserMode == BrowserMode::Search) { goBack(); return; }
+    stopBrowserFetch();
+    browserPageLen = 0;
+    browserPage[0] = '\0';
+    setBrowserStatus("ENTER A URL");
+    drawBrowserWorkspace();
+    return;
+  }
+  if (browserMode == BrowserMode::Viewing) {
+    const uint16_t previous = browserScroll;
+    const uint16_t lastTop = browserLineCount > BROWSER_ROWS ? browserLineCount - BROWSER_ROWS : 0;
+    if ((key == KEY_UP || key == KEY_JOY_UP) && browserScroll > 0) --browserScroll;
+    else if ((key == KEY_DOWN || key == KEY_JOY_DOWN) && browserScroll < lastTop) ++browserScroll;
+    else if (key == KEY_LEFT || key == KEY_JOY_LEFT) browserScroll = browserScroll > BROWSER_ROWS ? browserScroll - BROWSER_ROWS : 0;
+    else if (key == KEY_RIGHT || key == KEY_JOY_RIGHT) browserScroll = browserScroll + BROWSER_ROWS < lastTop ? browserScroll + BROWSER_ROWS : lastTop;
+    if (browserScroll != previous) drawBrowserPage();
     return;
   }
   if (browserMode != BrowserMode::Search) return;
   if (key == KEY_DELETE || key == 0x08 || key == 0x7F) {
-    if (browserUrlLength > 0) {
-      --browserUrlLength;
-      browserUrl[browserUrlLength] = '\0';
-      
-      display.fillRect(16, 132, 288, 36, COLOR_BG);
-      drawRoundedPanel(16, 130, 288, 36, COLOR_SURFACE, COLOR_ACCENT_DARK);
-      char bar[24] = {};
-      uint8_t start = 0;
-      if (browserUrlLength > 22) start = browserUrlLength - 22;
-      for (uint8_t i = 0; i < 22 && (start + i) < browserUrlLength; ++i) bar[i] = browserUrl[start + i];
-      bar[23] = '\0';
-      text(COLOR_TEXT, 1, 26, 134, bar);
-      text(COLOR_MUTED, 1, 16, 172, browserStatus);
-      text(COLOR_MUTED, 1, 16, 290, "ENTER GO  DEL ERASE  BACK HOME");
-    }
+    if (browserUrlLength > 0) browserUrl[--browserUrlLength] = '\0';
+    drawBrowserUrlBar();
     return;
   }
   if (key == KEY_ENTER || key == 0x0D || key == KEY_JOY_CENTER) {
     if (browserUrlLength == 0) {
-      snprintf(browserStatus, sizeof(browserStatus), "ENTER A URL");
-      text(COLOR_MUTED, 1, 16, 172, browserStatus);
+      setBrowserStatus("ENTER A URL");
+      drawBrowserUrlBar();
       return;
     }
     startBrowserFetch();
     return;
   }
-  if ((key >= 32 && key <= 126) && browserUrlLength < BROWSER_URL_LEN) {
+  if (key >= 32 && key <= 126 && browserUrlLength < BROWSER_URL_LEN) {
     browserUrl[browserUrlLength++] = static_cast<char>(key);
     browserUrl[browserUrlLength] = '\0';
-    
-    display.fillRect(16, 132, 288, 36, COLOR_BG);
-    drawRoundedPanel(16, 130, 288, 36, COLOR_SURFACE, COLOR_ACCENT_DARK);
-    char bar[24] = {};
-    uint8_t start = 0;
-    if (browserUrlLength > 22) start = browserUrlLength - 22;
-    for (uint8_t i = 0; i < 22 && (start + i) < browserUrlLength; ++i) bar[i] = browserUrl[start + i];
-    bar[23] = '\0';
-    text(COLOR_TEXT, 1, 26, 134, bar);
-    text(COLOR_MUTED, 1, 16, 172, browserStatus);
-    text(COLOR_MUTED, 1, 16, 290, "ENTER GO  DEL ERASE  BACK HOME");
-    return;
+    drawBrowserUrlBar();
   }
 }
 
@@ -5188,6 +5174,10 @@ void loop() {
   }
   if (activeApp == AppId::Tracks) {
     handleTracksKey(key);
+    return;
+  }
+  if (activeApp == AppId::Web) {
+    handleBrowserKey(key);
     return;
   }
   
