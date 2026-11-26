@@ -22,11 +22,15 @@
 #include "wifi_config.h"
 #include "board.h"
 #include "settings.h"
+#include "diagnostics.h"
 
 
 
 
 enum class AppId : uint8_t { Home, Shell, SystemInfo, Scratchpad, Explorer, ImageViewer, AudioPlayer, Radio, GameBoy, Network, Calculator, Weather, Tracks }; 
+
+// Short names for the diagnostics logs, in AppId order.
+const char *const APP_LOG_NAMES[] = {"HOME", "SHELL", "SYSTEM", "MEMO", "FILES", "IMAGE", "SOUND", "RADIO", "GAME", "WIFI", "ADD", "STORM", "TRACKS"};
 
 enum class HomeTile : uint8_t { Shell = 0, Explorer = 1, AudioPlayer = 2, Radio = 3, Scratchpad = 4, GameBoy = 5, System = 6, Network = 7, Calculator = 8, Weather = 9, Tracks = 10 };
 
@@ -909,7 +913,13 @@ void drawSystemInfo() {
   drawTopBar("S.Y.S.T.E.M.", "");
   drawRoundedPanel(12, 66, 296, 43, COLOR_SURFACE, COLOR_GREEN);
   text(COLOR_GREEN, 1, 25, 78, "SYSTEM READY");
-  text(COLOR_TEXT, 1, 25, 94, "Pico 2 W / display + keyboard online");
+  char diag[52];
+  snprintf(diag, sizeof(diag), "LAST RESET: %s%s", EricDiagnostics::resetReasonName(), EricDiagnostics::watchdogEnabled() ? "  WDT" : "");
+  text(COLOR_MUTED, 1, 120, 78, diag);
+  char uptime[16];
+  EricDiagnostics::formatUptime(EricDiagnostics::uptimeSeconds(), uptime, sizeof(uptime));
+  snprintf(diag, sizeof(diag), "UP %s  HEAP %dK  MIN %dK", uptime, EricDiagnostics::freeHeap() / 1024, EricDiagnostics::minFreeHeap() / 1024);
+  text(COLOR_TEXT, 1, 25, 94, diag);
 
   
   
@@ -4749,6 +4759,8 @@ void handleBrowserKey(uint8_t key) {
 }
 
 void setup() {
+  // Before anything can reset the watchdog scratch registers or the reason bits.
+  EricDiagnostics::captureReset();
   
   
   
@@ -4777,6 +4789,7 @@ void setup() {
   // Needs Wire1 (keyboard controller) for the backlights; volume applies to the
   // audio outputs whenever they are set up.
   EricSettings::load();
+  EricDiagnostics::begin(sdReady);
   EricAudio::begin();
   EricRadio::begin();
   EricGameBoy::begin(&display);
@@ -4789,6 +4802,13 @@ void setup() {
 }
 
 void loop() {
+  {
+    // No heartbeat writes while G.A.M.E. streams its ROM from core 1, or while
+    // S.O.U.N.D. is reading an MP3 from the card (the write would stall it).
+    const bool cardBusy = activeApp == AppId::GameBoy || (activeApp == AppId::AudioPlayer && EricAudio::isPlaying());
+    const uint8_t app = static_cast<uint8_t>(activeApp);
+    EricDiagnostics::service(app < sizeof(APP_LOG_NAMES) / sizeof(APP_LOG_NAMES[0]) ? APP_LOG_NAMES[app] : "?", sdReady && !cardBusy);
+  }
   
   
   if (activeApp == AppId::AudioPlayer) EricAudio::pump();
