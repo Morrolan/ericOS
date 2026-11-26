@@ -664,13 +664,13 @@ void serviceWirelessStatusIcon() {
 
 
 // Battery outline with a charge bar, left of the status icons. Hidden until the
-// keyboard controller reports a level; a notch cut through the bar marks charging.
+// keyboard controller reports a level; a lightning bolt to its left marks charging.
 void drawBatteryStatusIcon() {
   constexpr int16_t X = 246;
   constexpr int16_t Y = 7;
   constexpr int16_t W = 16;
   constexpr int16_t H = 9;
-  display.fillRect(X - 1, 2, W + 4, 18, COLOR_BLACK);
+  display.fillRect(X - 11, 2, W + 14, 18, COLOR_BLACK);
   if (batteryPercent < 0) return;
   display.drawRect(X, Y, W, H, COLOR_ACCENT);
   display.fillRect(X + W, Y + 2, 2, H - 4, COLOR_ACCENT);
@@ -678,12 +678,17 @@ void drawBatteryStatusIcon() {
   int16_t fill = static_cast<int16_t>((batteryPercent * inner + 50) / 100);
   if (batteryPercent > 0 && fill == 0) fill = 1;
   display.fillRect(X + 2, Y + 2, fill, H - 4, batteryPercent <= 15 ? COLOR_ACCENT_DARK : COLOR_ACCENT);
-  if (batteryCharging) display.drawFastVLine(X + W / 2, Y + 1, H - 2, COLOR_BLACK);
+  if (batteryCharging) {
+    // Two overlapping triangles make the bolt: 7 x 13 pixels, centred on the battery.
+    display.fillTriangle(X - 4, Y - 2, X - 9, Y + 5, X - 5, Y + 5, COLOR_TEXT);
+    display.fillTriangle(X - 7, Y + 3, X - 3, Y + 3, X - 8, Y + 10, COLOR_TEXT);
+  }
 }
 
 void serviceBatteryStatus() {
-  // The gauge changes slowly; once every 30 s keeps the shared I2C bus free for keys.
-  if (batteryChecked && millis() - lastBatteryCheckAt < 30000UL) return;
+  // Every 5 s: quick enough that the charging bolt follows the cable being plugged
+  // in or out, and one register read still leaves the shared I2C bus free for keys.
+  if (batteryChecked && millis() - lastBatteryCheckAt < 5000UL) return;
   batteryChecked = true;
   lastBatteryCheckAt = millis();
   uint8_t percent = 0;
