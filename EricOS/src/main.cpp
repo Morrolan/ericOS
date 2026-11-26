@@ -3171,8 +3171,14 @@ void drawNetworkTransfer() {
   drawRoundedPanel(12, 66, 296, 174, COLOR_SURFACE, COLOR_ACCENT_DARK);
   ditherRect(18, 72, 284, 162, COLOR_ACCENT_DARK, 6);
   text(COLOR_ACCENT, 1, 24, 78, "PHONE FILE TRANSFER");
-  text(COLOR_TEXT, 1, 24, 96, "1. JOIN   ERIC-Files");
-  text(COLOR_TEXT, 1, 24, 108, "2. PASSWORD   eosfiles");
+  char value[48];
+  char line[64];
+  clippedText(value, sizeof(value), EricTransfer::hotspotName(), 36);
+  snprintf(line, sizeof(line), "1. JOIN   %s", value);
+  text(COLOR_TEXT, 1, 24, 96, line);
+  clippedText(value, sizeof(value), EricTransfer::hotspotPassword(), 32);
+  snprintf(line, sizeof(line), "2. PASSWORD   %s", value);
+  text(COLOR_TEXT, 1, 24, 108, line);
   text(COLOR_TEXT, 1, 24, 120, "3. OPEN IN BROWSER");
   
   
