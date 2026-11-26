@@ -4673,6 +4673,9 @@ void drawBrowserWorkspace() {
     display.fillRect(16, 90, 288, 192, COLOR_BG);
     
     int16_t y = 90;
+    int16_t x = 16;
+    // 6x8 font in a 288-pixel panel: wrap after 48 characters.
+    constexpr int16_t right = 16 + 288 - 6;
     size_t i = 0;
     
     if (strncmp(browserPage, "HTTP", 4) == 0) {
@@ -4685,27 +4688,34 @@ void drawBrowserWorkspace() {
         if (i < browserPageLen) i++;
         continue;
       }
-      if (browserPage[i] == '\\n') {
+      if (browserPage[i] == '\n') {
+        x = 16;
         y += 12;
         i++;
         continue;
       }
-      if (browserPage[i] == '\\r') {
-        if (i + 1 < browserPageLen && browserPage[i+1] == '\\n') i++;
+      if (browserPage[i] == '\r') {
+        if (i + 1 < browserPageLen && browserPage[i+1] == '\n') i++;
+        x = 16;
         y += 12;
         i++;
         continue;
       }
-      if (browserPage[i] == '\\t') {
-        i++;
-        continue;
-      }
-      if (browserPage[i] >= 32 && browserPage[i] <= 126) {
-        display.setTextColor(COLOR_TEXT);
-        display.setTextSize(1);
-        display.setCursor(16, y);
-        char c[2] = {browserPage[i], '\0'};
-        display.print(c);
+      const char ch = browserPage[i] == '\t' ? ' ' : browserPage[i];
+      if (ch >= 32 && ch <= 126) {
+        if (x > right) {
+          x = 16;
+          y += 12;
+          if (y >= 280) break;
+        }
+        if (ch != ' ' || x != 16) {   // no leading space on a wrapped line
+          display.setTextColor(COLOR_TEXT);
+          display.setTextSize(1);
+          display.setCursor(x, y);
+          char c[2] = {ch, '\0'};
+          display.print(c);
+          x += 6;
+        }
       }
       i++;
     }
