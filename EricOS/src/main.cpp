@@ -366,6 +366,8 @@ SoundMode soundMode = SoundMode::FolderSelect;
 
 
 uint8_t radioSelection = 0;
+uint8_t radioScroll = 0;      // first station shown in the list
+constexpr uint8_t RADIO_VISIBLE_ROWS = 5;
 EricRadio::State lastRadioState = EricRadio::State::Idle;
 
 
@@ -2789,14 +2791,16 @@ void handleNetworkKey(uint8_t key) {
 #endif
 
 void openRadioWorkspace() {
+  EricRadio::loadStations(sdReady);
   radioSelection = 0;
+  radioScroll = 0;
   lastRadioState = EricRadio::state();
   switchApp(AppId::Radio);
 }
 
 void drawRadioRow(uint8_t index) {
-  if (index >= EricRadio::StationCount) return;
-  const int16_t y = 140 + index * 28;
+  if (index >= EricRadio::stationCount() || index < radioScroll || index >= radioScroll + RADIO_VISIBLE_ROWS) return;
+  const int16_t y = 140 + (index - radioScroll) * 28;
   const EricRadio::State current = EricRadio::state();
   const bool selected = index == radioSelection;
   const bool active = (current == EricRadio::State::Connecting || current == EricRadio::State::Playing) && index == EricRadio::station();
@@ -2811,9 +2815,30 @@ void drawRadioRow(uint8_t index) {
   }
 }
 
+// Position counter in the top-right corner of the list box.
+void drawRadioCounter() {
+  display.fillRect(236, 126, 68, 10, COLOR_BLACK);
+  char counter[12];
+  snprintf(counter, sizeof(counter), "%u/%u", radioSelection + 1, EricRadio::stationCount());
+  text(COLOR_MUTED, 1, 302 - static_cast<int16_t>(strlen(counter)) * 6, 127, counter);
+}
+
+void drawRadioList() {
+  for (uint8_t i = radioScroll; i < radioScroll + RADIO_VISIBLE_ROWS && i < EricRadio::stationCount(); ++i) drawRadioRow(i);
+  drawRadioCounter();
+}
+
 void drawRadioSelection(uint8_t previous) {
-  drawRadioRow(previous);
-  drawRadioRow(radioSelection);
+  // Keep the selection on screen, redrawing the whole list when it scrolls.
+  if (radioSelection < radioScroll) radioScroll = radioSelection;
+  else if (radioSelection >= radioScroll + RADIO_VISIBLE_ROWS) radioScroll = radioSelection - RADIO_VISIBLE_ROWS + 1;
+  else {
+    drawRadioRow(previous);
+    drawRadioRow(radioSelection);
+    drawRadioCounter();
+    return;
+  }
+  drawRadioList();
 }
 
 void drawRadioWorkspace() {
@@ -2830,7 +2855,12 @@ void drawRadioWorkspace() {
   else if (networkJoinPending) text(COLOR_TEXT, 1, 22, 94, "W.I.F.I. STILL CONNECTING // WAIT");
   else text(COLOR_TEXT, 1, 22, 94, "CONNECT W.I.F.I. BEFORE TUNING");
   display.drawRect(12, 124, 296, 150, COLOR_ACCENT_DARK);
-  for (uint8_t i = 0; i < EricRadio::StationCount; ++i) drawRadioRow(i);
+  if (EricRadio::skippedStations() > 0) {
+    char note[40];
+    snprintf(note, sizeof(note), "RADIO.CFG: %u LINE%s SKIPPED", EricRadio::skippedStations(), EricRadio::skippedStations() == 1 ? "" : "S");
+    text(COLOR_ACCENT, 1, 18, 127, note);
+  }
+  drawRadioList();
   drawFooter("UP/DOWN SELECT  ENTER TUNE/STOP  BACK HOME");
 }
 
@@ -2842,9 +2872,10 @@ void handleRadioKey(uint8_t key) {
     if (previous != radioSelection) drawRadioSelection(previous);
   } else if (key == KEY_DOWN || key == KEY_JOY_DOWN) {
     const uint8_t previous = radioSelection;
-    if (radioSelection + 1 < EricRadio::StationCount) ++radioSelection;
+    if (radioSelection + 1 < EricRadio::stationCount()) ++radioSelection;
     if (previous != radioSelection) drawRadioSelection(previous);
   } else if (key == KEY_ENTER || key == 0x0D || key == KEY_JOY_CENTER) {
+    if (EricRadio::stationCount() == 0) return;
     const EricRadio::State current = EricRadio::state();
     if ((current == EricRadio::State::Connecting || current == EricRadio::State::Playing) && EricRadio::station() == radioSelection) EricRadio::stop();
     else EricRadio::play(radioSelection);

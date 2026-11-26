@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include <WiFi.h>
+#include <SD.h>
 #include <string.h>
 #include <AudioFileSourceICYStream.h>
 #include <AudioFileSourceBuffer.h>
@@ -19,18 +20,103 @@ constexpr uint32_t CONNECT_WINDOW_MS = 15000UL;
 
 
 
-const char *names[] = {"RAP", "R&B", "HOUSE", "ROCK"};
-const char *genres[] = {"R&B / HIP-HOP", "R&B / SOUL", "HOUSE / TECHNO", "ROCK"};
-const char *urls[] = {
-  
-  
-  
-  
-  "http://bigrradio.cdnstream1.com/5105_128",
-  "http://listen.181fm.com/181-rnb_128k.mp3",
-  "http://stream.radioabf.com:8000/abf-sd.mp3",
-  "http://stream.radioparadise.com/rock-192"
+constexpr char ConfigDir[] = "/ERIC";
+constexpr char ConfigPath[] = "/ERIC/RADIO.CFG";
+
+struct Station {
+  char name[32];
+  char genre[32];
+  char url[160];
 };
+
+// Built-in list, also written to RADIO.CFG the first time a card is present.
+// The decoder is MP3-only and there is no TLS, so every entry is a plain-HTTP MP3
+// stream at 44.1 or 48 kHz and at most 192 kbps.
+const Station Defaults[] = {
+  {"2000 FM", "HIP-HOP / R&B", "http://bigrradio.cdnstream1.com/5105_128"},
+  {"181.FM TRUE R&B", "R&B / SOUL", "http://listen.181fm.com/181-rnb_128k.mp3"},
+  {"181.FM THE BOX", "URBAN / HIP-HOP", "http://listen.181fm.com/181-thebox_128k.mp3"},
+  {"RADIO ABF", "HOUSE / TECHNO", "http://stream.radioabf.com:8000/abf-sd.mp3"},
+  {"SOMAFM BEAT BLENDER", "DEEP HOUSE / DOWNTEMPO", "http://ice1.somafm.com/beatblender-128-mp3"},
+  {"SOMAFM GROOVE SALAD", "AMBIENT / DOWNTEMPO", "http://ice1.somafm.com/groovesalad-128-mp3"},
+  {"SOMAFM DRONE ZONE", "ATMOSPHERIC AMBIENT", "http://ice1.somafm.com/dronezone-128-mp3"},
+  {"SOMAFM DEF CON RADIO", "ELECTRONIC / HACKER", "http://ice1.somafm.com/defcon-128-mp3"},
+  {"SOMAFM SECRET AGENT", "LOUNGE / SPY JAZZ", "http://ice1.somafm.com/secretagent-128-mp3"},
+  {"SOMAFM UNDERGROUND 80S", "SYNTHPOP / NEW WAVE", "http://ice1.somafm.com/u80s-128-mp3"},
+  {"SOMAFM INDIE POP ROCKS!", "INDIE POP", "http://ice1.somafm.com/indiepop-128-mp3"},
+  {"RADIO PARADISE MAIN MIX", "ECLECTIC", "http://stream.radioparadise.com/mp3-192"},
+  {"RADIO PARADISE ROCK MIX", "ROCK", "http://stream.radioparadise.com/rock-192"},
+  {"RADIO PARADISE MELLOW MIX", "MELLOW / ACOUSTIC", "http://stream.radioparadise.com/mellow-192"},
+  {"RADIO PARADISE GLOBAL MIX", "WORLD", "http://stream.radioparadise.com/global-192"},
+  {"181.FM AWESOME 80S", "80S HITS", "http://listen.181fm.com/181-awesome80s_128k.mp3"},
+  {"181.FM 90S ALTERNATIVE", "90S ALTERNATIVE", "http://listen.181fm.com/181-90salt_128k.mp3"},
+  {"181.FM CLASSICAL", "CLASSICAL", "http://listen.181fm.com/181-classical_128k.mp3"},
+  {"FIP", "ECLECTIC / PARIS", "http://icecast.radiofrance.fr/fip-midfi.mp3"},
+  {"WFMU FREEFORM RADIO", "FREEFORM / NEW JERSEY", "http://stream0.wfmu.org/freeform-128k.mp3"},
+};
+constexpr unsigned char DefaultCount = sizeof(Defaults) / sizeof(Defaults[0]);
+static_assert(DefaultCount <= EricRadio::MaxStations, "too many built-in stations");
+
+Station stations[EricRadio::MaxStations];
+unsigned char count = 0;
+unsigned char skipped = 0;
+bool fromCard = false;
+
+// Trims spaces; returns false when the field had to be shortened to fit.
+bool copyField(char *out, size_t outSize, const char *start, const char *end) {
+  while (start < end && (*start == ' ' || *start == '\t')) ++start;
+  while (end > start && (end[-1] == ' ' || end[-1] == '\t')) --end;
+  size_t length = static_cast<size_t>(end - start);
+  const bool fits = length < outSize;
+  if (!fits) length = outSize - 1;
+  memcpy(out, start, length);
+  out[length] = '\0';
+  return fits;
+}
+
+void useDefaults() {
+  for (unsigned char i = 0; i < DefaultCount; ++i) stations[i] = Defaults[i];
+  count = DefaultCount;
+}
+
+bool writeDefaults() {
+  if (!SD.exists(ConfigDir) && !SD.mkdir(ConfigDir)) return false;
+  File file = SD.open(ConfigPath, FILE_WRITE);
+  if (!file) return false;
+  file.println("# R.A.D.I.O. stations, one per line: NAME | GENRE | URL");
+  file.println("# Plain http:// MP3 streams only (no https, AAC or playlists).");
+  file.print("# Up to "); file.print(EricRadio::MaxStations); file.println(" stations. Lines starting with # are ignored.");
+  for (unsigned char i = 0; i < DefaultCount; ++i) {
+    file.print(Defaults[i].name); file.print(" | ");
+    file.print(Defaults[i].genre); file.print(" | ");
+    file.println(Defaults[i].url);
+  }
+  file.close();
+  return true;
+}
+
+// One line: NAME | GENRE | URL, or NAME | URL.
+void parseLine(char *line) {
+  char *start = line;
+  while (*start == ' ' || *start == '\t') ++start;
+  if (*start == '\0' || *start == '#') return;
+  char *first = strchr(start, '|');
+  char *second = first ? strchr(first + 1, '|') : nullptr;
+  if (first == nullptr) { ++skipped; return; }
+  Station station;
+  copyField(station.name, sizeof(station.name), start, first);
+  const char *urlStart = second ? second + 1 : first + 1;
+  if (second) copyField(station.genre, sizeof(station.genre), first + 1, second);
+  else station.genre[0] = '\0';
+  const bool urlFits = copyField(station.url, sizeof(station.url), urlStart, urlStart + strlen(urlStart));
+  if (!urlFits || station.name[0] == '\0' || strncmp(station.url, "http://", 7) != 0 || strlen(station.url) <= 7) {
+    ++skipped;
+    return;
+  }
+  if (count >= EricRadio::MaxStations) { ++skipped; return; }
+  stations[count++] = station;
+}
+
 EricRadio::State currentState = EricRadio::State::Idle;
 unsigned char currentStation = 0;
 char currentMessage[40] = "SELECT A STATION";
@@ -48,11 +134,48 @@ void setMessage(const char *value) {
 }
 
 namespace EricRadio {
-bool begin() { stop(); return EricAudioEngine::prepareOutput(); }
+bool begin() {
+  if (count == 0) useDefaults();
+  stop();
+  return EricAudioEngine::prepareOutput();
+}
+
+void loadStations(bool sdReady) {
+  if (currentState == State::Connecting || currentState == State::Playing) return;
+  skipped = 0;
+  fromCard = false;
+  if (sdReady) {
+    if (!SD.exists(ConfigPath)) writeDefaults();
+    File file = SD.open(ConfigPath, FILE_READ);
+    if (file) {
+      count = 0;
+      char line[256];
+      while (file.available()) {
+        size_t length = 0;
+        while (file.available()) {
+          const int value = file.read();
+          if (value < 0 || value == '\n') break;
+          if (length + 1 < sizeof(line)) line[length++] = static_cast<char>(value);
+        }
+        while (length && line[length - 1] == '\r') --length;
+        line[length] = '\0';
+        parseLine(line);
+      }
+      file.close();
+      if (count > 0) { fromCard = true; return; }
+    }
+  }
+  useDefaults();
+}
+
+unsigned char stationCount() { return count; }
+unsigned char skippedStations() { return skipped; }
+bool stationsFromCard() { return fromCard; }
 
 bool play(unsigned char stationIndex) {
   stop();
-  if (stationIndex >= StationCount || WiFi.status() != WL_CONNECTED) {
+  if (stationIndex >= count) return false;
+  if (WiFi.status() != WL_CONNECTED) {
     setMessage("CONNECT W.I.F.I. BEFORE TUNING");
     return false;
   }
@@ -62,7 +185,7 @@ bool play(unsigned char stationIndex) {
     return false;
   }
   currentStation = stationIndex;
-  stream = new AudioFileSourceICYStream(urls[stationIndex]);
+  stream = new AudioFileSourceICYStream(stations[stationIndex].url);
   if (stream == nullptr || !stream->isOpen()) {
     
     
@@ -146,7 +269,7 @@ void stop() {
 
 State state() { return currentState; }
 unsigned char station() { return currentStation; }
-const char *stationName(unsigned char index) { return index < StationCount ? names[index] : ""; }
-const char *stationGenre(unsigned char index) { return index < StationCount ? genres[index] : ""; }
+const char *stationName(unsigned char index) { return index < count ? stations[index].name : ""; }
+const char *stationGenre(unsigned char index) { return index < count ? stations[index].genre : ""; }
 const char *message() { return currentMessage; }
 }

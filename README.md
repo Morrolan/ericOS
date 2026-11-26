@@ -56,7 +56,8 @@ under [Building from source](#building-from-source).
 ## Apps
 
 - **S.O.U.N.D.** — local MP3 playback from SD card.
-- **R.A.D.I.O.** — four internet radio stations; connects over plain HTTP by design.
+- **R.A.D.I.O.** — internet radio; 20 built-in stations, editable in `/ERIC/RADIO.CFG`.
+  Connects over plain HTTP by design.
 - **F.I.L.E.S.** — browse the SD card, open images and text files.
 - **G.A.M.E.** — Game Boy cartridge emulation with a Quick Menu overlay.
 - **S.T.O.R.M.** — *Standard Temperature & Overcast Radar Module*. City lookup and a
@@ -86,15 +87,44 @@ different one, edit `EricOS/src/file_transfer.cpp` and the on-screen hint in
 
 ## Radio stations
 
-| Slot | Stream |
-|---|---|
-| RAP | `http://bigrradio.cdnstream1.com/5105_128` (2000 FM) |
-| R&B | `http://listen.181fm.com/181-rnb_128k.mp3` (181.FM True RnB) |
-| HOUSE | `http://stream.radioabf.com:8000/abf-sd.mp3` |
-| ROCK | `http://stream.radioparadise.com/rock-192` |
+The first time R.A.D.I.O. opens with an SD card in, it writes the built-in list to
+`/ERIC/RADIO.CFG`. Edit that file to add, remove or reorder stations (up to 24), one
+per line:
 
-Plain HTTP is deliberate: the compatibility audio shim has no TLS, and an `https://`
-URL is refused with a clear on-screen message.
+```
+# NAME | GENRE | URL
+SOMAFM GROOVE SALAD | AMBIENT / DOWNTEMPO | http://ice1.somafm.com/groovesalad-128-mp3
+```
+
+The genre is optional (`NAME | URL`). The list is read again each time R.A.D.I.O. opens.
+Delete the file to get the built-in list back. Without a card the built-in list is used.
+
+| Station | Genre | Stream |
+|---|---|---|
+| 2000 FM | Hip-hop / R&B | `http://bigrradio.cdnstream1.com/5105_128` |
+| 181.FM True R&B | R&B / soul | `http://listen.181fm.com/181-rnb_128k.mp3` |
+| 181.FM The Box | Urban / hip-hop | `http://listen.181fm.com/181-thebox_128k.mp3` |
+| Radio ABF | House / techno | `http://stream.radioabf.com:8000/abf-sd.mp3` |
+| SomaFM Beat Blender | Deep house / downtempo | `http://ice1.somafm.com/beatblender-128-mp3` |
+| SomaFM Groove Salad | Ambient / downtempo | `http://ice1.somafm.com/groovesalad-128-mp3` |
+| SomaFM Drone Zone | Atmospheric ambient | `http://ice1.somafm.com/dronezone-128-mp3` |
+| SomaFM DEF CON Radio | Electronic | `http://ice1.somafm.com/defcon-128-mp3` |
+| SomaFM Secret Agent | Lounge / spy jazz | `http://ice1.somafm.com/secretagent-128-mp3` |
+| SomaFM Underground 80s | Synthpop / new wave | `http://ice1.somafm.com/u80s-128-mp3` |
+| SomaFM Indie Pop Rocks! | Indie pop | `http://ice1.somafm.com/indiepop-128-mp3` |
+| Radio Paradise Main Mix | Eclectic | `http://stream.radioparadise.com/mp3-192` |
+| Radio Paradise Rock Mix | Rock | `http://stream.radioparadise.com/rock-192` |
+| Radio Paradise Mellow Mix | Mellow / acoustic | `http://stream.radioparadise.com/mellow-192` |
+| Radio Paradise Global Mix | World | `http://stream.radioparadise.com/global-192` |
+| 181.FM Awesome 80s | 80s hits | `http://listen.181fm.com/181-awesome80s_128k.mp3` |
+| 181.FM 90s Alternative | 90s alternative | `http://listen.181fm.com/181-90salt_128k.mp3` |
+| 181.FM Classical | Classical | `http://listen.181fm.com/181-classical_128k.mp3` |
+| FIP (Radio France) | Eclectic | `http://icecast.radiofrance.fr/fip-midfi.mp3` |
+| WFMU Freeform Radio | Freeform | `http://stream0.wfmu.org/freeform-128k.mp3` |
+
+Streams must be plain `http://` MP3 (no `https://`, AAC, HLS or `.pls`/`.m3u` playlists):
+the compatibility audio shim has no TLS and decodes MP3 only. Lines that don't fit are
+skipped, and the radio screen says how many.
 
 ## T.R.A.C.K.S. keys
 
