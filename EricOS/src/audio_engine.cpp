@@ -1,6 +1,7 @@
 #include "audio_engine.h"
 #include "eric_config.h"
 #include "settings.h"
+#include "system_sounds.h"
 
 namespace EricAudioEngine {
 namespace {
@@ -61,6 +62,7 @@ bool outputRunning() { return sharedOutput.isRunning(); }
 bool synthOutputRunning() { return sharedSynthOutput.isRunning(); }
 
 void acquire(Owner who) {
+  EricSounds::stop();   // a click or chirp gives the output up straight away
   if (sharedDecoder.isRunning()) sharedDecoder.stop();
   holder = who;
 }
