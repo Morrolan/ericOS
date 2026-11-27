@@ -5,20 +5,21 @@
 namespace EricSounds {
 namespace {
 constexpr uint32_t SampleRate = 22050;
-// Keep the output open a little after a sound so its tail plays out, and so
-// quick typing doesn't restart it for every key.
-constexpr uint32_t HoldOpenMs = 400;
+// Starting and stopping the output each pops the speaker, so it stays open for a
+// while after a sound: typing then gives one clean tick per key.
+constexpr uint32_t HoldOpenMs = 20000;
 
 struct Tone {
   uint16_t hz;
-  uint16_t ms;
+  uint32_t us;   // length in microseconds
   int16_t amplitude;
 };
 
 // The start-up chirp: a rising three-note beep, like an old terminal's self-test.
-constexpr Tone BootTones[] = {{660, 70, 6000}, {0, 30, 0}, {880, 70, 6000}, {0, 30, 0}, {1320, 140, 6000}};
-// A key click: a few milliseconds of a high square wave, fading out.
-constexpr Tone ClickTones[] = {{2200, 4, 4500}};
+constexpr Tone BootTones[] = {{660, 70000, 6000}, {0, 30000, 0}, {880, 70000, 6000}, {0, 30000, 0}, {1320, 140000, 6000}};
+// A key click: one cycle of a square wave, under a millisecond, so it is a single
+// tick rather than a tone.
+constexpr Tone ClickTones[] = {{1500, 700, 7000}};
 
 const Tone *tones = nullptr;
 uint8_t toneCount = 0;
@@ -53,7 +54,7 @@ void start(const Tone *list, uint8_t count) {
 bool nextSample(int16_t &value) {
   while (toneIndex < toneCount) {
     const Tone &tone = tones[toneIndex];
-    const uint32_t length = SampleRate * tone.ms / 1000;
+    const uint32_t length = static_cast<uint32_t>((static_cast<uint64_t>(SampleRate) * tone.us) / 1000000ULL);
     if (sampleInTone >= length) { ++toneIndex; sampleInTone = 0; continue; }
     value = 0;
     if (tone.hz) {
