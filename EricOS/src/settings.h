@@ -7,6 +7,7 @@
 //   BRIGHTNESS=6   screen backlight, 1..8
 //   KEYLIGHT=0     keyboard backlight, 0 (off)..4
 //   VOLUME=8       audio level for S.O.U.N.D., R.A.D.I.O. and T.R.A.C.K.S., 0..10
+//   DIM=2          minutes without a key press before the screen dims; 0 = never
 //
 // Missing or out-of-range values keep their defaults; the backlight defaults are the
 // levels the keyboard controller already has.
@@ -15,11 +16,15 @@ constexpr uint8_t BrightnessMin = 1;
 constexpr uint8_t BrightnessMax = 8;
 constexpr uint8_t KeylightMax = 4;
 constexpr uint8_t VolumeMax = 10;
+// The screen-dim choices, in minutes; Values::dim is an index into this.
+constexpr uint8_t DimMinutes[] = {0, 1, 2, 5, 10, 30};
+constexpr uint8_t DimChoices = sizeof(DimMinutes);
 
 struct Values {
   uint8_t brightness = 6;
   uint8_t keylight = 0;
   uint8_t volume = 8;   // 8/10 matches the gain the firmware always used
+  uint8_t dim = 2;      // index into DimMinutes: 2 minutes
 };
 
 Values &current();
@@ -39,6 +44,14 @@ bool applyKeylight();
 int lastControllerReply();
 void applyVolume();
 void applyAll();
+
+// Idle dimming: drops the screen backlight to its lowest step, or puts the chosen
+// brightness back. Does nothing while the brightness is unknown (the original
+// controller firmware can't report it), since it could not be restored.
+bool canDim();
+void setDimmed(bool dimmed);
+// Milliseconds without a key before dimming; 0 when dimming is off.
+uint32_t dimDelayMs();
 
 // Audio gain for the current volume, 0.0..1.0.
 float volumeGain();
