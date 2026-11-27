@@ -4671,7 +4671,8 @@ void loop() {
     serviceWirelessStatusIcon();
     serviceStorageStatus();
     serviceBatteryStatus();
-    serviceClockStatus();
+    // T.R.A.C.K.S. draws its own header without the top bar.
+    if (activeApp != AppId::Tracks) serviceClockStatus();
   }
   servicePower(emulating);
   
