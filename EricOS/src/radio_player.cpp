@@ -272,4 +272,6 @@ unsigned char station() { return currentStation; }
 const char *stationName(unsigned char index) { return index < count ? stations[index].name : ""; }
 const char *stationGenre(unsigned char index) { return index < count ? stations[index].genre : ""; }
 const char *message() { return currentMessage; }
+const char *nowPlaying() { return stream != nullptr && currentState == State::Playing ? stream->title() : ""; }
+unsigned int nowPlayingVersion() { return stream != nullptr ? stream->titleVersion() : 0; }
 }

@@ -21,6 +21,11 @@ public:
   int httpStatus() const { return _httpStatus; }
   
   const char *httpReason() const { return _httpReason.c_str(); }
+  // Current song from the stream's ICY metadata (StreamTitle), as printable
+  // uppercase ASCII; empty until the station sends one.
+  const char *title() const { return _title; }
+  // Goes up each time title() changes.
+  uint16_t titleVersion() const { return _titleVersion; }
 
 private:
   // Opens _url, following up to MaxHops redirects and .pls/.m3u playlists.
@@ -33,6 +38,7 @@ private:
   void readHeaders();
   
   void serviceMetadata();
+  void setTitle(const char *metadata, size_t length);
   
   
   bool parseUrl();
@@ -51,4 +57,6 @@ private:
   String _location;
   String _contentType;
   bool _retryable = false;   // the last failure was a network one, worth retrying
+  char _title[64] = "";
+  uint16_t _titleVersion = 0;
 };

@@ -326,18 +326,71 @@ void AudioFileSourceICYStream::serviceMetadata() {
   }
   const int lengthByte = _client.read();
   int remaining = lengthByte * 16;
+  // Keep the start of the block: StreamTitle comes first and is all we show.
+  char metadata[160];
+  size_t kept = 0;
+  const bool hasMetadata = remaining > 0;
   while (remaining > 0 && _client.connected()) {
     while (!_client.available() && _client.connected()) delay(1);
     if (!_client.connected()) return;
     const int value = _client.read();
     if (value < 0) return;
+    if (kept < sizeof(metadata)) metadata[kept++] = static_cast<char>(value);
     remaining--;
   }
+  if (hasMetadata) setTitle(metadata, kept);
   _metaLeft = _metaInterval;
+}
+
+namespace {
+// Latin-1 letters U+00C0..U+00FF without their accents, for UTF-8 C3 xx.
+constexpr char Latin1Fold[] = "AAAAAAACEEEEIIIIDNOOOOOXOUUUUYPSAAAAAAACEEEEIIIIDNOOOOO/OUUUUYPY";
+}
+
+// metadata looks like: StreamTitle='Artist - Song';StreamUrl='...';
+void AudioFileSourceICYStream::setTitle(const char *metadata, size_t length) {
+  static const char Key[] = "StreamTitle='";
+  const size_t keyLength = sizeof(Key) - 1;
+  size_t start = 0;
+  while (start + keyLength <= length && memcmp(metadata + start, Key, keyLength) != 0) ++start;
+  if (start + keyLength > length) return;   // no title in this block: keep the last one
+  start += keyLength;
+  size_t end = start;
+  // The title may itself contain apostrophes; it ends at "';" or the block's end.
+  while (end < length && metadata[end] != '\0' && !(metadata[end] == '\'' && (end + 1 >= length || metadata[end + 1] == ';' || metadata[end + 1] == '\0'))) ++end;
+
+  char next[sizeof(_title)];
+  size_t out = 0;
+  for (size_t i = start; i < end && out + 1 < sizeof(next); ++i) {
+    const uint8_t c = static_cast<uint8_t>(metadata[i]);
+    char mapped;
+    if (c >= 0x20 && c < 0x7F) {
+      mapped = static_cast<char>(toupper(c));
+    } else if (c == 0xC3 && i + 1 < end && (static_cast<uint8_t>(metadata[i + 1]) & 0xC0) == 0x80) {
+      mapped = Latin1Fold[static_cast<uint8_t>(metadata[++i]) - 0x80];
+    } else if (c >= 0xC0) {
+      // Any other UTF-8 character: skip its continuation bytes, show '?'.
+      while (i + 1 < end && (static_cast<uint8_t>(metadata[i + 1]) & 0xC0) == 0x80) ++i;
+      mapped = '?';
+    } else {
+      continue;   // control bytes and stray continuation bytes
+    }
+    if (mapped == ' ' && (out == 0 || next[out - 1] == ' ')) continue;   // collapse spaces
+    next[out++] = mapped;
+  }
+  while (out > 0 && next[out - 1] == ' ') --out;
+  next[out] = '\0';
+  if (strcmp(next, _title) == 0) return;
+  memcpy(_title, next, out + 1);
+  ++_titleVersion;
 }
 
 void AudioFileSourceICYStream::close() {
   _client.stop();
+  if (_title[0] != '\0') {
+    _title[0] = '\0';
+    ++_titleVersion;
+  }
   _open = false;
   _metaInterval = 0;
   _metaLeft = 0;
