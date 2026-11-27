@@ -96,6 +96,26 @@ different one, edit `EricOS/src/file_transfer.cpp` and the on-screen hint in
 Plain HTTP is deliberate: the compatibility audio shim has no TLS, and an `https://`
 URL is refused with a clear on-screen message.
 
+## Settings
+
+**S.Y.S.T.E.M.** → ENTER opens the settings: screen brightness, keyboard light, volume and
+how long the screen waits before dimming (1, 2, 5, 10 or 30 minutes, or never). The
+battery level is shown there too. BACK saves them to `/ERIC/SETTINGS.CFG`:
+
+```
+BRIGHTNESS=6
+KEYLIGHT=0
+VOLUME=8
+DIM=2
+```
+
+A dimmed screen wakes on the next key, and that key does nothing else. The screen
+doesn't dim while a game is running. At 10% battery or less a warning replaces the
+footer for a few seconds; it appears once, and again only after charging.
+
+The keyboard light, battery and dimming need the newer keyboard-controller firmware
+(April 2025 or later); the settings page says when the controller needs updating.
+
 ## T.R.A.C.K.S. keys
 
 | Key | Function |

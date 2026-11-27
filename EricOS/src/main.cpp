@@ -169,6 +169,7 @@ void drawWirelessStatusIcon();
 void serviceWirelessStatusIcon();
 void drawBatteryStatusIcon();
 void serviceBatteryStatus();
+void servicePower(bool emulating);
 void drawSettings();
 void drawSettingsRow(uint8_t index);
 void drawSettingsStatus();
@@ -406,14 +407,22 @@ uint32_t lastWirelessIconCheckAt = 0;
 // Battery gauge from the keyboard controller; -1 until it first answers.
 int8_t batteryPercent = -1;
 bool batteryCharging = false;
+// Low-battery warning: shown once at 10% or less while not charging, then again
+// only after charging or climbing back to 15% (the gauge wobbles by a point or two).
+bool lowBatteryWarned = false;
+uint32_t footerBannerUntil = 0;   // millis() when the footer banner gives way again
+char footerText[64] = "";         // what the current screen last put in the footer
+// Idle dimming.
+uint32_t lastKeyActivityAt = 0;
+bool screenDimmed = false;
 uint32_t lastBatteryCheckAt = 0;
 bool batteryChecked = false;
 
 // S.Y.S.T.E.M. shows its info page, or with ENTER the settings page.
 bool systemSettingsOpen = false;
 uint8_t settingsSelection = 0;
-constexpr uint8_t SETTINGS_ROWS = 4;   // brightness, keyboard light, volume, battery
-constexpr uint8_t SETTINGS_EDITABLE_ROWS = 3;
+constexpr uint8_t SETTINGS_ROWS = 5;   // brightness, keyboard light, volume, screen dim, battery
+constexpr uint8_t SETTINGS_EDITABLE_ROWS = 4;
 
 
 
@@ -685,6 +694,25 @@ void drawBatteryStatusIcon() {
   }
 }
 
+// Dims the screen after the chosen idle time (never while a game is running, where
+// the player may just be watching) and puts the footer back after a banner.
+void servicePower(bool emulating) {
+  const uint32_t now = millis();
+  if (footerBannerUntil != 0 && static_cast<int32_t>(now - footerBannerUntil) >= 0) {
+    footerBannerUntil = 0;
+    if (!emulating) drawFooter(footerText);
+  }
+  const uint32_t delayMs = EricSettings::dimDelayMs();
+  if (screenDimmed || emulating || delayMs == 0 || !EricSettings::canDim()) {
+    if (emulating) lastKeyActivityAt = now;
+    return;
+  }
+  if (now - lastKeyActivityAt >= delayMs) {
+    screenDimmed = true;
+    EricSettings::setDimmed(true);
+  }
+}
+
 void serviceBatteryStatus() {
   // Every 5 s: quick enough that the charging bolt follows the cable being plugged
   // in or out, and one register read still leaves the shared I2C bus free for keys.
@@ -698,7 +726,20 @@ void serviceBatteryStatus() {
   batteryPercent = static_cast<int8_t>(percent);
   batteryCharging = charging;
   drawBatteryStatusIcon();
-  if (activeApp == AppId::SystemInfo && systemSettingsOpen) drawSettingsRow(3);
+  if (activeApp == AppId::SystemInfo && systemSettingsOpen) drawSettingsRow(4);
+  if (charging || percent >= 15) {
+    lowBatteryWarned = false;
+  } else if (percent <= 10 && !lowBatteryWarned) {
+    lowBatteryWarned = true;
+    if (screenDimmed) { screenDimmed = false; EricSettings::setDimmed(false); }
+    char banner[48];
+    snprintf(banner, sizeof(banner), "LOW BATTERY %u%% - CONNECT USB-C TO CHARGE", percent);
+    display.fillRect(0, 287, SCREEN_W, 33, COLOR_BLACK);
+    display.fillRoundRect(SAFE_LEFT, 292, SAFE_WIDTH, 22, 4, COLOR_ACCENT_DARK);
+    text(COLOR_TEXT, 1, SAFE_LEFT + 6, 299, banner);
+    footerBannerUntil = millis() + 8000UL;
+    if (footerBannerUntil == 0) footerBannerUntil = 1;
+  }
 }
 
 void drawTopBar(const char *title, const char *subtitle) {
@@ -715,6 +756,11 @@ void drawTopBar(const char *title, const char *subtitle) {
 }
 
 void drawFooter(const char *value) {
+  if (value != footerText) {
+    strncpy(footerText, value, sizeof(footerText) - 1);
+    footerText[sizeof(footerText) - 1] = '\0';
+  }
+  footerBannerUntil = 0;   // a screen drawing its own footer replaces the banner
   display.fillRect(0, 286, SCREEN_W, 34, COLOR_BLACK);
   display.drawFastHLine(SAFE_LEFT, 286, SAFE_WIDTH, COLOR_ACCENT_DARK);
   text(COLOR_MUTED, 1, SAFE_LEFT + 4, 300, value);
@@ -893,7 +939,7 @@ void drawSystemInfo() {
 }
 
 constexpr int16_t SETTINGS_ROW_Y = 80;
-constexpr int16_t SETTINGS_ROW_STEP = 40;
+constexpr int16_t SETTINGS_ROW_STEP = 32;
 constexpr int16_t SETTINGS_BAR_X = 160;
 constexpr int16_t SETTINGS_BAR_W = 132;
 
@@ -905,7 +951,7 @@ void drawSettingsRow(uint8_t index) {
   if (selected) display.fillRoundRect(14, y - 4, 292, SETTINGS_ROW_STEP - 6, 3, COLOR_SURFACE_2);
   const uint16_t labelColor = selected ? COLOR_TEXT : COLOR_MUTED;
   const EricSettings::Values &v = EricSettings::current();
-  static const char *const LABELS[SETTINGS_ROWS] = {"SCREEN BRIGHTNESS", "KEYBOARD LIGHT", "VOLUME", "BATTERY"};
+  static const char *const LABELS[SETTINGS_ROWS] = {"SCREEN BRIGHTNESS", "KEYBOARD LIGHT", "VOLUME", "DIM SCREEN AFTER", "BATTERY"};
   text(labelColor, 1, 22, y, selected && index < SETTINGS_EDITABLE_ROWS ? ">" : " ");
   text(labelColor, 1, 34, y, LABELS[index]);
 
@@ -919,6 +965,13 @@ void drawSettingsRow(uint8_t index) {
     else { level = v.keylight; if (level) snprintf(value, sizeof(value), "%u/%u", level, maxLevel); else strcpy(value, "OFF"); }
   }
   else if (index == 2) { level = v.volume; maxLevel = EricSettings::VolumeMax; if (level) snprintf(value, sizeof(value), "%u/%u", level, maxLevel); else strcpy(value, "MUTE"); }
+  else if (index == 3) {
+    level = v.dim;
+    maxLevel = EricSettings::DimChoices - 1;
+    if (!EricSettings::canDim()) strcpy(value, "UPDATE CONTROLLER FW");
+    else if (EricSettings::DimMinutes[level] == 0) strcpy(value, "NEVER");
+    else snprintf(value, sizeof(value), "%u MIN", EricSettings::DimMinutes[level]);
+  }
   else {
     if (!EricBoard::hasBattery()) strcpy(value, "UPDATE CONTROLLER FW");
     else if (batteryPercent < 0) strcpy(value, "NOT REPORTED");
@@ -1022,6 +1075,9 @@ void handleSystemKey(uint8_t key) {
     if (left && v.volume) --v.volume;
     else if (right && v.volume < EricSettings::VolumeMax) ++v.volume;
     EricSettings::applyVolume();
+  } else if (settingsSelection == 3) {
+    if (left && v.dim) --v.dim;
+    else if (right && v.dim + 1 < EricSettings::DimChoices) ++v.dim;
   }
   drawSettingsRow(settingsSelection);
 }
@@ -4780,6 +4836,7 @@ void loop() {
     serviceWirelessStatusIcon();
     serviceBatteryStatus();
   }
+  servicePower(emulating);
   
   
   runGameFrame();
@@ -4820,6 +4877,13 @@ void loop() {
   lastKeyCode = key;
   lastKeyAt = now;
   keyboardAwaitingRelease = true;
+  lastKeyActivityAt = now;
+  // The key that wakes a dimmed screen only wakes it.
+  if (screenDimmed) {
+    screenDimmed = false;
+    EricSettings::setDimmed(false);
+    return;
+  }
   
   
   if (activeApp == AppId::Scratchpad && scratchpadModal != ScratchpadModal::None) {

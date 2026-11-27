@@ -77,6 +77,15 @@ void load() {
         if (applyNumber(line, "BRIGHTNESS=", BrightnessMin, BrightnessMax, values.brightness)) brightnessKnown = true;
         applyNumber(line, "KEYLIGHT=", 0, KeylightMax, values.keylight);
         applyNumber(line, "VOLUME=", 0, VolumeMax, values.volume);
+        uint8_t minutes = 0;
+        if (applyNumber(line, "DIM=", 0, 255, minutes)) {
+          // Take the nearest choice at or above what the file asks for.
+          uint8_t index = DimChoices - 1;
+          for (uint8_t i = 0; i < DimChoices; ++i) {
+            if (DimMinutes[i] >= minutes) { index = i; break; }
+          }
+          values.dim = index;
+        }
       }
       file.close();
     }
@@ -90,11 +99,12 @@ bool save() {
   SD.remove(SettingsPath);
   File file = SD.open(SettingsPath, FILE_WRITE);
   if (!file) return false;
-  file.print("# E.R.I.C. settings. BRIGHTNESS 1-8, KEYLIGHT 0-4, VOLUME 0-10.\n");
+  file.print("# E.R.I.C. settings. BRIGHTNESS 1-8, KEYLIGHT 0-4, VOLUME 0-10, DIM minutes (0 = off).\n");
   // An unknown brightness is not saved, so it never overrides the controller's own.
   if (brightnessKnown) { file.print("BRIGHTNESS="); file.print(values.brightness); file.print("\n"); }
   file.print("KEYLIGHT="); file.print(values.keylight); file.print("\n");
   file.print("VOLUME="); file.print(values.volume); file.print("\n");
+  file.print("DIM="); file.print(DimMinutes[values.dim]); file.print("\n");
   file.close();
   return true;
 }
@@ -127,6 +137,18 @@ void applyVolume() {
   EricAudioEngine::output().SetGain(volumeGain());
   EricAudioEngine::synthOutput().SetGain(volumeGain());
 }
+
+bool canDim() { return brightnessKnown; }
+
+void setDimmed(bool dimmed) {
+  if (!brightnessKnown) return;
+  // 16 is the controller's lowest visible step; restoring goes through
+  // applyBrightness() so the settings page still reports the real level.
+  if (dimmed) EricBoard::setScreenBacklight(16);
+  else applyBrightness();
+}
+
+uint32_t dimDelayMs() { return DimMinutes[values.dim] * 60000UL; }
 
 void applyAll() {
   if (brightnessKnown) applyBrightness();
