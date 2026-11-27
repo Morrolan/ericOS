@@ -31,7 +31,7 @@ CRT scanlines, a rolling scanline, start-up sound and key clicks), a battery and
 card status, a status-bar clock, Wi-Fi and radio stations from the SD card, radio
 playlists and now-playing titles, and W.E.B. Not yet confirmed on hardware in v1.7:
 the rolling scanline, the key clicks, the low-battery warning, and G.A.M.E. in the new
-screen colours.
+screen colours. Full details are in [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Install
 
