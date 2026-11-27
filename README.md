@@ -57,7 +57,7 @@ under [Building from source](#building-from-source).
 
 - **S.O.U.N.D.** — local MP3 playback from SD card.
 - **R.A.D.I.O.** — internet radio; 20 built-in stations, editable in `/ERIC/RADIO.CFG`.
-  Connects over plain HTTP by design.
+  Shows the current song when the station sends one. Connects over plain HTTP by design.
 - **F.I.L.E.S.** — browse the SD card, open images and text files.
 - **G.A.M.E.** — Game Boy cartridge emulation with a Quick Menu overlay.
 - **S.T.O.R.M.** — *Standard Temperature & Overcast Radar Module*. City lookup and a

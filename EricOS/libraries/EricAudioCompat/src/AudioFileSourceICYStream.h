@@ -21,6 +21,11 @@ public:
   int httpStatus() const { return _httpStatus; }
   
   const char *httpReason() const { return _httpReason.c_str(); }
+  // Current song from the stream's ICY metadata (StreamTitle), as printable
+  // uppercase ASCII; empty until the station sends one.
+  const char *title() const { return _title; }
+  // Goes up each time title() changes.
+  uint16_t titleVersion() const { return _titleVersion; }
 
 private:
   bool connect();
@@ -29,6 +34,7 @@ private:
   void readHeaders();
   
   void serviceMetadata();
+  void setTitle(const char *metadata, size_t length);
   
   
   bool parseUrl();
@@ -44,4 +50,6 @@ private:
   int _metaLeft = 0;
   int _httpStatus = 0;
   String _httpReason = "";
+  char _title[64] = "";
+  uint16_t _titleVersion = 0;
 };

@@ -24,4 +24,8 @@ unsigned char station();
 const char *stationName(unsigned char stationIndex);
 const char *stationGenre(unsigned char stationIndex);
 const char *message();
+// Song title the station is sending (ICY StreamTitle), or "" when there is none.
+const char *nowPlaying();
+// Changes whenever nowPlaying() does.
+unsigned int nowPlayingVersion();
 }

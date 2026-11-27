@@ -146,6 +146,7 @@ void serviceNetworkConnection();
 void drawNetworkTransfer();
 void openRadioWorkspace();
 void drawRadioWorkspace();
+void drawRadioNowPlaying();
 void drawRadioRow(uint8_t index);
 void drawRadioSelection(uint8_t previous);
 void handleRadioKey(uint8_t key);
@@ -369,6 +370,7 @@ uint8_t radioSelection = 0;
 uint8_t radioScroll = 0;      // first station shown in the list
 constexpr uint8_t RADIO_VISIBLE_ROWS = 5;
 EricRadio::State lastRadioState = EricRadio::State::Idle;
+unsigned int lastRadioTitleVersion = 0;
 
 
 
@@ -2848,7 +2850,7 @@ void drawRadioWorkspace() {
   ditherRect(18, 72, 284, 36, COLOR_ACCENT_DARK, 6);
   text(COLOR_ACCENT, 1, 22, 76, "REALLY AWESOME DIGITAL INTERNET OUTPUT");
   const EricRadio::State current = EricRadio::state();
-  if (current == EricRadio::State::Playing) text(COLOR_TEXT, 1, 22, 94, "NOW PLAYING // LIVE AUDIO STREAM");
+  if (current == EricRadio::State::Playing) drawRadioNowPlaying();
   else if (current == EricRadio::State::Connecting) text(COLOR_TEXT, 1, 22, 94, EricRadio::message());
   else if (current == EricRadio::State::Failed) text(COLOR_TEXT, 1, 22, 94, EricRadio::message());
   else if (WiFi.status() == WL_CONNECTED) text(COLOR_MUTED, 1, 22, 94, "SELECT A STATION // ENTER TO TUNE");
@@ -2862,6 +2864,30 @@ void drawRadioWorkspace() {
   }
   drawRadioList();
   drawFooter("UP/DOWN SELECT  ENTER TUNE/STOP  BACK HOME");
+}
+
+// The status line inside the radio panel while a station plays: the song title when
+// the station sends one. Redraws only that strip, so a title change mid-stream
+// doesn't stall the audio with a full repaint.
+void drawRadioNowPlaying() {
+  lastRadioTitleVersion = EricRadio::nowPlayingVersion();
+  display.fillRect(18, 90, 284, 12, COLOR_SURFACE);
+  ditherRect(18, 90, 284, 12, COLOR_ACCENT_DARK, 6);
+  const char *title = EricRadio::nowPlaying();
+  if (title[0] == '\0') {
+    text(COLOR_TEXT, 1, 22, 94, "NOW PLAYING // LIVE AUDIO STREAM");
+    return;
+  }
+  // 46 characters fit across the panel; longer titles end in "...".
+  char line[47];
+  const size_t length = strlen(title);
+  if (length < sizeof(line)) {
+    strcpy(line, title);
+  } else {
+    memcpy(line, title, sizeof(line) - 4);
+    strcpy(line + sizeof(line) - 4, "...");
+  }
+  text(COLOR_TEXT, 1, 22, 94, line);
 }
 
 void handleRadioKey(uint8_t key) {
@@ -4567,6 +4593,8 @@ void loop() {
     if (currentRadioState != lastRadioState) {
       lastRadioState = currentRadioState;
       drawRadioWorkspace();
+    } else if (currentRadioState == EricRadio::State::Playing && EricRadio::nowPlayingVersion() != lastRadioTitleVersion) {
+      drawRadioNowPlaying();
     }
   }
   
