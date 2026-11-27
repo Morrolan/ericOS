@@ -3,6 +3,7 @@
 #include "eric_config.h"
 #include <Arduino.h>
 #include <Arduino_GFX_Library.h>
+#include "crt_display.h"
 
 #ifndef KEY_LEFT
 #define KEY_LEFT 0xB4
@@ -26,7 +27,7 @@
 #define KEY_SPACE 0x20
 #endif
 
-extern Arduino_ILI9488_18bit display;
+extern CrtDisplay display;
 
 namespace {
   static const char *NOTE_NAMES[] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};

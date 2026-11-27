@@ -98,6 +98,11 @@ void load() {
             if (strncasecmp(colour, Colours[i].name, strlen(Colours[i].name)) == 0) { values.colour = i; break; }
           }
         }
+        if (strncasecmp(line, "SCANLINES=", 10) == 0) {
+          for (uint8_t i = 0; i < ScanlineChoices; ++i) {
+            if (strncasecmp(line + 10, ScanlineNames[i], strlen(ScanlineNames[i])) == 0) { values.scanlines = i; break; }
+          }
+        }
       }
       file.close();
     }
@@ -115,13 +120,14 @@ bool save() {
   File file = SD.open(SettingsPath, FILE_WRITE);
   if (!file) return false;
   file.print("# E.R.I.C. settings. BRIGHTNESS 1-8, KEYLIGHT 0-4, VOLUME 0-10, DIM minutes (0 = off),\n");
-  file.print("# COLOUR GREEN, AMBER, WHITE or CYAN.\n");
+  file.print("# COLOUR GREEN, AMBER, WHITE or CYAN, SCANLINES OFF, LIGHT or HEAVY.\n");
   // An unknown brightness is not saved, so it never overrides the controller's own.
   if (brightnessKnown) { file.print("BRIGHTNESS="); file.print(values.brightness); file.print("\n"); }
   file.print("KEYLIGHT="); file.print(values.keylight); file.print("\n");
   file.print("VOLUME="); file.print(values.volume); file.print("\n");
   file.print("DIM="); file.print(DimMinutes[values.dim]); file.print("\n");
   file.print("COLOUR="); file.print(Colours[values.colour].name); file.print("\n");
+  file.print("SCANLINES="); file.print(ScanlineNames[values.scanlines]); file.print("\n");
   file.close();
   return true;
 }
