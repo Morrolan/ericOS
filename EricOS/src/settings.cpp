@@ -122,7 +122,7 @@ bool save() {
   File file = SD.open(SettingsPath, FILE_WRITE);
   if (!file) return false;
   file.print("# E.R.I.C. settings. BRIGHTNESS 1-8, KEYLIGHT 0-4, VOLUME 0-10, DIM minutes (0 = off),\n");
-  file.print("# COLOUR GREEN, AMBER, WHITE or CYAN, SCANLINES OFF, LIGHT or HEAVY,\n");
+  file.print("# COLOUR GREEN, AMBER, WHITE or CYAN, SCANLINES OFF, FAINT, LIGHT or HEAVY,\n");
   file.print("# BOOTSOUND and KEYCLICK 1 (on) or 0 (off).\n");
   // An unknown brightness is not saved, so it never overrides the controller's own.
   if (brightnessKnown) { file.print("BRIGHTNESS="); file.print(values.brightness); file.print("\n"); }
