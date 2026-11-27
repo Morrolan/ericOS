@@ -275,6 +275,7 @@ uint16_t COLOR_ACCENT = 0x07E0;
 uint16_t COLOR_ACCENT_DARK = 0x01E0;
 uint16_t COLOR_GREEN = 0x05E0;
 uint16_t COLOR_HIGHLIGHT = 0x07E0;
+uint16_t COLOR_GLOW = 0x0140;   // added under the rolling scanline
 
 // One brightness of a phosphor as RGB565. The level is out of 63, the green
 // channel's range, so the green phosphor gives back exactly the values above.
@@ -298,6 +299,7 @@ void applyScreenColour() {
   COLOR_ACCENT_DARK = phosphorShade(p, 15);
   COLOR_GREEN = phosphorShade(p, 47);
   COLOR_HIGHLIGHT = phosphorShade(p, 63);
+  COLOR_GLOW = phosphorShade(p, 10);
   EricGameBoy::setShades(COLOR_BLACK, COLOR_SURFACE_2, COLOR_MUTED, COLOR_TEXT);
   const uint16_t scanlines = EricSettings::ScanlineLevels[EricSettings::current().scanlines];
   display.setScanlineLevel(scanlines);
@@ -454,15 +456,16 @@ bool batteryChecked = false;
 bool systemSettingsOpen = false;
 uint8_t settingsSelection = 0;
 uint8_t settingsScroll = 0;   // first row on screen
-// brightness, keyboard light, volume, screen dim, colour, scanlines, boot sound,
-// key clicks, battery
-constexpr uint8_t SETTINGS_ROWS = 9;
-constexpr uint8_t SETTINGS_EDITABLE_ROWS = 8;
+// brightness, keyboard light, volume, screen dim, colour, scanlines, rolling
+// scanline, boot sound, key clicks, battery
+constexpr uint8_t SETTINGS_ROWS = 10;
+constexpr uint8_t SETTINGS_EDITABLE_ROWS = 9;
 constexpr uint8_t SETTINGS_COLOUR_ROW = 4;
 constexpr uint8_t SETTINGS_SCANLINE_ROW = 5;
-constexpr uint8_t SETTINGS_BOOT_SOUND_ROW = 6;
-constexpr uint8_t SETTINGS_KEY_CLICK_ROW = 7;
-constexpr uint8_t SETTINGS_BATTERY_ROW = 8;
+constexpr uint8_t SETTINGS_ROLLING_ROW = 6;
+constexpr uint8_t SETTINGS_BOOT_SOUND_ROW = 7;
+constexpr uint8_t SETTINGS_KEY_CLICK_ROW = 8;
+constexpr uint8_t SETTINGS_BATTERY_ROW = 9;
 constexpr uint8_t SETTINGS_VISIBLE_ROWS = 5;   // the page scrolls past this
 
 
@@ -755,6 +758,7 @@ void servicePower(bool emulating) {
   }
   if (now - lastKeyActivityAt >= delayMs) {
     screenDimmed = true;
+    display.hideRollingBand();
     EricSettings::setDimmed(true);
   }
 }
@@ -1000,7 +1004,7 @@ void drawSettingsRow(uint8_t index) {
   if (selected) display.fillRoundRect(14, y - 4, 292, SETTINGS_ROW_STEP - 4, 3, COLOR_SURFACE_2);
   const uint16_t labelColor = selected ? COLOR_TEXT : COLOR_MUTED;
   const EricSettings::Values &v = EricSettings::current();
-  static const char *const LABELS[SETTINGS_ROWS] = {"SCREEN BRIGHTNESS", "KEYBOARD LIGHT", "VOLUME", "DIM SCREEN AFTER", "SCREEN COLOUR", "CRT SCANLINES", "BOOT SOUND", "KEY CLICKS", "BATTERY"};
+  static const char *const LABELS[SETTINGS_ROWS] = {"SCREEN BRIGHTNESS", "KEYBOARD LIGHT", "VOLUME", "DIM SCREEN AFTER", "SCREEN COLOUR", "CRT SCANLINES", "ROLLING SCANLINE", "BOOT SOUND", "KEY CLICKS", "BATTERY"};
   text(labelColor, 1, 22, y, selected && index < SETTINGS_EDITABLE_ROWS ? ">" : " ");
   text(labelColor, 1, 34, y, LABELS[index]);
   // Arrows at the right edge when there are more rows above or below.
@@ -1035,6 +1039,11 @@ void drawSettingsRow(uint8_t index) {
     level = v.scanlines;
     maxLevel = EricSettings::ScanlineChoices - 1;
     strcpy(value, EricSettings::ScanlineNames[level]);
+  }
+  else if (index == SETTINGS_ROLLING_ROW) {
+    level = v.rollScan;
+    if (!display.canReadBack()) { level = 0; strcpy(value, "DISPLAY CAN'T READ"); }
+    else strcpy(value, level ? "ON" : "OFF");
   }
   else if (index == SETTINGS_BOOT_SOUND_ROW || index == SETTINGS_KEY_CLICK_ROW) {
     level = index == SETTINGS_BOOT_SOUND_ROW ? v.bootSound : v.keyClick;
@@ -1172,6 +1181,10 @@ void handleSystemKey(uint8_t key) {
     applyScreenColour();
     drawSettings();
     return;
+  } else if (settingsSelection == SETTINGS_ROLLING_ROW) {
+    if (!display.canReadBack()) return;
+    v.rollScan = right ? 1 : 0;
+    if (!v.rollScan) display.hideRollingBand();
   } else if (settingsSelection == SETTINGS_BOOT_SOUND_ROW || settingsSelection == SETTINGS_KEY_CLICK_ROW) {
     uint8_t &option = settingsSelection == SETTINGS_BOOT_SOUND_ROW ? v.bootSound : v.keyClick;
     option = right ? 1 : 0;
@@ -3971,6 +3984,7 @@ void handleHomeKey(uint8_t key) {
 }
 
 void switchApp(AppId next) {
+  display.hideRollingBand();
   // Every route off the settings page closes it here (the quick menu included),
   // so save here too, not only on BACK.
   if (activeApp == AppId::SystemInfo && systemSettingsOpen) EricSettings::save();
@@ -4866,6 +4880,9 @@ void setup() {
   display.invertDisplay(true);
   display.setRotation(0);
   display.setTextWrap(false);
+  // Find out once whether the panel can be read back (the rolling scanline needs it).
+  display.attachReadback(LCD_DC, LCD_CS, spi1);
+  display.selfTest();
   
   sdReady = EricStorage::begin();
   // Work out the keyboard controller's firmware before any settings touch it.
@@ -4942,6 +4959,9 @@ void loop() {
   }
   servicePower(emulating);
   EricSounds::service();
+  // The Game Boy draws straight to the panel, so no band there (or while dimmed).
+  if (EricSettings::current().rollScan && !screenDimmed && activeApp != AppId::GameBoy) display.serviceRollingBand(COLOR_GLOW);
+  else display.hideRollingBand();
   
   
   runGameFrame();

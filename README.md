@@ -109,6 +109,7 @@ VOLUME=8
 DIM=2
 COLOUR=GREEN
 SCANLINES=OFF
+ROLLSCAN=0
 BOOTSOUND=1
 KEYCLICK=0
 ```
@@ -121,6 +122,13 @@ page straight away.
 CRT scanlines draw every other screen row darker, like an old tube: OFF, LIGHT or
 HEAVY. They cover every screen and the Game Boy picture; photos in the image viewer
 are shown without them.
+
+The rolling scanline is a faint bright band that sweeps down the screen every few
+seconds, like the refresh bar on a filmed CRT. There's no copy of the screen in
+memory, so it reads the rows under the band back from the display and restores them
+as it moves; at start-up E.R.I.C. checks the display can do that, and the settings
+row shows DISPLAY CAN'T READ if not. It pauses in G.A.M.E. and while the screen is
+dimmed.
 
 The start-up sound is a short rising beep, like an old terminal's self-test; key
 clicks tick on every key press except in a running game. Both follow the volume,
