@@ -3917,8 +3917,9 @@ void handleHomeKey(uint8_t key) {
 }
 
 void switchApp(AppId next) {
-  
-  
+  // Every route off the settings page closes it here (the quick menu included),
+  // so save here too, not only on BACK.
+  if (activeApp == AppId::SystemInfo && systemSettingsOpen) EricSettings::save();
   if (activeApp == AppId::AudioPlayer && next != AppId::AudioPlayer) EricAudio::stop();
   if (activeApp == AppId::Radio && next != AppId::Radio) EricRadio::stop();
   if (activeApp == AppId::Network && next != AppId::Network && networkMode == NetworkMode::Transfer) {
