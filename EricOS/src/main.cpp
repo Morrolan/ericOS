@@ -423,6 +423,7 @@ bool batteryCharging = false;
 bool lowBatteryWarned = false;
 uint32_t footerBannerUntil = 0;   // millis() when the footer banner gives way again
 char footerText[64] = "";         // what the current screen last put in the footer
+AppId footerApp = AppId::Home;    // the app that drew it; T.R.A.C.K.S. has no footer
 // Idle dimming.
 uint32_t lastKeyActivityAt = 0;
 bool screenDimmed = false;
@@ -760,7 +761,7 @@ void servicePower(bool emulating) {
   const uint32_t now = millis();
   if (footerBannerUntil != 0 && static_cast<int32_t>(now - footerBannerUntil) >= 0) {
     footerBannerUntil = 0;
-    if (!emulating) drawFooter(footerText);
+    if (!emulating && footerApp == activeApp) drawFooter(footerText);
   }
   const uint32_t delayMs = EricSettings::dimDelayMs();
   if (screenDimmed || emulating || delayMs == 0 || !EricSettings::canDim()) {
@@ -789,7 +790,9 @@ void serviceBatteryStatus() {
   if (activeApp == AppId::SystemInfo && systemSettingsOpen) drawSettingsRow(4);
   if (charging || percent >= 15) {
     lowBatteryWarned = false;
-  } else if (percent <= 10 && !lowBatteryWarned) {
+  } else if (percent <= 10 && !lowBatteryWarned && footerApp == activeApp) {
+    // Only over a footer this app drew, so it can be put back; otherwise wait
+    // for a screen that has one.
     lowBatteryWarned = true;
     if (screenDimmed) { screenDimmed = false; EricSettings::setDimmed(false); }
     char banner[48];
@@ -841,6 +844,7 @@ void drawFooter(const char *value) {
     strncpy(footerText, value, sizeof(footerText) - 1);
     footerText[sizeof(footerText) - 1] = '\0';
   }
+  footerApp = activeApp;
   footerBannerUntil = 0;   // a screen drawing its own footer replaces the banner
   display.fillRect(0, 286, SCREEN_W, 34, COLOR_BLACK);
   display.drawFastHLine(SAFE_LEFT, 286, SAFE_WIDTH, COLOR_ACCENT_DARK);
