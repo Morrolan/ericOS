@@ -23,7 +23,11 @@ public:
   const char *httpReason() const { return _httpReason.c_str(); }
 
 private:
+  // Opens _url, following up to MaxHops redirects and .pls/.m3u playlists.
+  bool openChain(const String &url, uint8_t hops);
   bool connect();
+  bool readPlaylist(String *candidates, uint8_t maxCandidates, uint8_t &found);
+  bool isPlaylist() const;
   bool sendRequest();
   bool readStatusLine();
   void readHeaders();
@@ -44,4 +48,7 @@ private:
   int _metaLeft = 0;
   int _httpStatus = 0;
   String _httpReason = "";
+  String _location;
+  String _contentType;
+  bool _retryable = false;   // the last failure was a network one, worth retrying
 };
