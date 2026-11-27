@@ -98,6 +98,8 @@ void load() {
             if (strncasecmp(colour, Colours[i].name, strlen(Colours[i].name)) == 0) { values.colour = i; break; }
           }
         }
+        applyNumber(line, "BOOTSOUND=", 0, 1, values.bootSound);
+        applyNumber(line, "KEYCLICK=", 0, 1, values.keyClick);
         if (strncasecmp(line, "SCANLINES=", 10) == 0) {
           for (uint8_t i = 0; i < ScanlineChoices; ++i) {
             if (strncasecmp(line + 10, ScanlineNames[i], strlen(ScanlineNames[i])) == 0) { values.scanlines = i; break; }
@@ -120,7 +122,8 @@ bool save() {
   File file = SD.open(SettingsPath, FILE_WRITE);
   if (!file) return false;
   file.print("# E.R.I.C. settings. BRIGHTNESS 1-8, KEYLIGHT 0-4, VOLUME 0-10, DIM minutes (0 = off),\n");
-  file.print("# COLOUR GREEN, AMBER, WHITE or CYAN, SCANLINES OFF, LIGHT or HEAVY.\n");
+  file.print("# COLOUR GREEN, AMBER, WHITE or CYAN, SCANLINES OFF, LIGHT or HEAVY,\n");
+  file.print("# BOOTSOUND and KEYCLICK 1 (on) or 0 (off).\n");
   // An unknown brightness is not saved, so it never overrides the controller's own.
   if (brightnessKnown) { file.print("BRIGHTNESS="); file.print(values.brightness); file.print("\n"); }
   file.print("KEYLIGHT="); file.print(values.keylight); file.print("\n");
@@ -128,6 +131,8 @@ bool save() {
   file.print("DIM="); file.print(DimMinutes[values.dim]); file.print("\n");
   file.print("COLOUR="); file.print(Colours[values.colour].name); file.print("\n");
   file.print("SCANLINES="); file.print(ScanlineNames[values.scanlines]); file.print("\n");
+  file.print("BOOTSOUND="); file.print(values.bootSound); file.print("\n");
+  file.print("KEYCLICK="); file.print(values.keyClick); file.print("\n");
   file.close();
   return true;
 }

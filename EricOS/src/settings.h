@@ -10,6 +10,8 @@
 //   DIM=2          minutes without a key press before the screen dims; 0 = never
 //   COLOUR=GREEN   screen colour: GREEN, AMBER, WHITE or CYAN (COLOR= works too)
 //   SCANLINES=OFF  CRT scanlines: OFF, LIGHT or HEAVY
+//   BOOTSOUND=1    start-up chirp, 1 = on, 0 = off
+//   KEYCLICK=0     click on each key press, 1 = on, 0 = off
 //
 // Missing or out-of-range values keep their defaults; the backlight defaults are the
 // levels the keyboard controller already has.
@@ -47,6 +49,8 @@ struct Values {
   uint8_t dim = 2;      // index into DimMinutes: 2 minutes
   uint8_t colour = 0;   // index into Colours: green
   uint8_t scanlines = 0; // index into ScanlineLevels: off
+  uint8_t bootSound = 1; // 1 = chirp at start-up
+  uint8_t keyClick = 0;  // 1 = click on each key
 };
 
 Values &current();

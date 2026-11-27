@@ -6,6 +6,7 @@
 #include <hardware/clocks.h>
 #include <Arduino_GFX_Library.h>
 #include "crt_display.h"
+#include "system_sounds.h"
 #include "eric_config.h"
 #include "keyboard.h"
 #include "storage.h"
@@ -464,12 +465,15 @@ bool batteryChecked = false;
 bool systemSettingsOpen = false;
 uint8_t settingsSelection = 0;
 uint8_t settingsScroll = 0;   // first row on screen
-// brightness, keyboard light, volume, screen dim, colour, scanlines, battery
-constexpr uint8_t SETTINGS_ROWS = 7;
-constexpr uint8_t SETTINGS_EDITABLE_ROWS = 6;
+// brightness, keyboard light, volume, screen dim, colour, scanlines, boot sound,
+// key clicks, battery
+constexpr uint8_t SETTINGS_ROWS = 9;
+constexpr uint8_t SETTINGS_EDITABLE_ROWS = 8;
 constexpr uint8_t SETTINGS_COLOUR_ROW = 4;
 constexpr uint8_t SETTINGS_SCANLINE_ROW = 5;
-constexpr uint8_t SETTINGS_BATTERY_ROW = 6;
+constexpr uint8_t SETTINGS_BOOT_SOUND_ROW = 6;
+constexpr uint8_t SETTINGS_KEY_CLICK_ROW = 7;
+constexpr uint8_t SETTINGS_BATTERY_ROW = 8;
 constexpr uint8_t SETTINGS_VISIBLE_ROWS = 5;   // the page scrolls past this
 
 
@@ -686,7 +690,12 @@ void drawBootScreen() {
   text(COLOR_MUTED, 1, 142, 190, "v1.0.0");
   text(COLOR_MUTED, 1, 112, 232, "INITIALIZING...");
   
-  delay(5000);
+  // The start-up chirp plays during the pause.
+  EricSounds::boot();
+  for (const uint32_t until = millis() + 5000; static_cast<int32_t>(millis() - until) < 0;) {
+    EricSounds::service();
+    delay(2);
+  }
 }
 
 
@@ -1078,7 +1087,7 @@ void drawSettingsRow(uint8_t index) {
   if (selected) display.fillRoundRect(14, y - 4, 292, SETTINGS_ROW_STEP - 4, 3, COLOR_SURFACE_2);
   const uint16_t labelColor = selected ? COLOR_TEXT : COLOR_MUTED;
   const EricSettings::Values &v = EricSettings::current();
-  static const char *const LABELS[SETTINGS_ROWS] = {"SCREEN BRIGHTNESS", "KEYBOARD LIGHT", "VOLUME", "DIM SCREEN AFTER", "SCREEN COLOUR", "CRT SCANLINES", "BATTERY"};
+  static const char *const LABELS[SETTINGS_ROWS] = {"SCREEN BRIGHTNESS", "KEYBOARD LIGHT", "VOLUME", "DIM SCREEN AFTER", "SCREEN COLOUR", "CRT SCANLINES", "BOOT SOUND", "KEY CLICKS", "BATTERY"};
   text(labelColor, 1, 22, y, selected && index < SETTINGS_EDITABLE_ROWS ? ">" : " ");
   text(labelColor, 1, 34, y, LABELS[index]);
   // Arrows at the right edge when there are more rows above or below.
@@ -1113,6 +1122,10 @@ void drawSettingsRow(uint8_t index) {
     level = v.scanlines;
     maxLevel = EricSettings::ScanlineChoices - 1;
     strcpy(value, EricSettings::ScanlineNames[level]);
+  }
+  else if (index == SETTINGS_BOOT_SOUND_ROW || index == SETTINGS_KEY_CLICK_ROW) {
+    level = index == SETTINGS_BOOT_SOUND_ROW ? v.bootSound : v.keyClick;
+    strcpy(value, level ? "ON" : "OFF");
   }
   else {
     if (!EricBoard::hasBattery()) strcpy(value, "UPDATE CONTROLLER FW");
@@ -1246,6 +1259,11 @@ void handleSystemKey(uint8_t key) {
     applyScreenColour();
     drawSettings();
     return;
+  } else if (settingsSelection == SETTINGS_BOOT_SOUND_ROW || settingsSelection == SETTINGS_KEY_CLICK_ROW) {
+    uint8_t &option = settingsSelection == SETTINGS_BOOT_SOUND_ROW ? v.bootSound : v.keyClick;
+    option = right ? 1 : 0;
+    // Play it, so the choice can be heard.
+    if (option && settingsSelection == SETTINGS_BOOT_SOUND_ROW) EricSounds::boot();
   }
   drawSettingsRow(settingsSelection);
 }
@@ -4757,6 +4775,7 @@ void loop() {
     if (activeApp != AppId::Tracks) serviceClockStatus();
   }
   servicePower(emulating);
+  EricSounds::service();
   
   
   runGameFrame();
@@ -4798,6 +4817,7 @@ void loop() {
   lastKeyAt = now;
   keyboardAwaitingRelease = true;
   lastKeyActivityAt = now;
+  if (!(activeApp == AppId::GameBoy && gameMode == GameMode::Playing)) EricSounds::click();
   // The key that wakes a dimmed screen only wakes it.
   if (screenDimmed) {
     screenDimmed = false;

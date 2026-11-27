@@ -175,7 +175,7 @@ next boot.
 
 **S.Y.S.T.E.M.** → ENTER opens the settings: screen brightness, keyboard light, volume and
 how long the screen waits before dimming (1, 2, 5, 10 or 30 minutes, or never), the
-screen colour and CRT scanlines. The page scrolls; arrows at the right show more rows. The battery level is shown there too. BACK saves them to `/ERIC/SETTINGS.CFG`:
+screen colour, CRT scanlines, the start-up sound and key clicks. The page scrolls; arrows at the right show more rows. The battery level is shown there too. BACK saves them to `/ERIC/SETTINGS.CFG`:
 
 ```
 BRIGHTNESS=6
@@ -184,6 +184,8 @@ VOLUME=8
 DIM=2
 COLOUR=GREEN
 SCANLINES=OFF
+BOOTSOUND=1
+KEYCLICK=0
 ```
 
 The screen colour copies the phosphor of an old monochrome monitor: GREEN (the
@@ -194,6 +196,10 @@ page straight away.
 CRT scanlines draw every other screen row darker, like an old tube: OFF, LIGHT or
 HEAVY. They cover every screen and the Game Boy picture; photos in the image viewer
 are shown without them.
+
+The start-up sound is a short rising beep, like an old terminal's self-test; key
+clicks tick on every key press except in a running game. Both follow the volume,
+and stay quiet while S.O.U.N.D., R.A.D.I.O. or T.R.A.C.K.S. are playing.
 
 A dimmed screen wakes on the next key, and that key does nothing else. The screen
 doesn't dim while a game is running. At 10% battery or less a warning replaces the
