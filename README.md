@@ -146,6 +146,15 @@ RPI_RP2=/path/to/board ./build.sh --deploy
 Different library or compiler versions can produce a different binary. Compare SHA-256
 hashes rather than file sizes when identifying a build.
 
+To cut a release, save the compile output, copy the UF2 into `firmware/` under its
+version name, and let `verify_uf2.py` print the rows of the table under
+[Verified release](#verified-release):
+
+```sh
+./build.sh | tee build.log
+python3 verify_uf2.py --markdown --version v1.7 --build-log build.log firmware/ericOS-v1.7.uf2
+```
+
 ## License and attribution
 
 The ericOS project code is released under the **MIT License**; see [`LICENSE`](LICENSE).

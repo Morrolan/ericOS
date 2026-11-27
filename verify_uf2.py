@@ -6,7 +6,18 @@ An RP2350 image from picotool is a composite of two segments:
   * the flash-resident image at 0x10000000 (RISC-V boot2 + the app).
 Both are legal on their own, so the check validates each segment's UF2 framing
 and address range rather than insisting on a single family.
+
+With --markdown it also prints the README's "Verified release" table rows for the
+image, so a release bump is a copy and paste rather than hand-typed numbers:
+
+    python3 verify_uf2.py --markdown --version v1.7 --build-log build.log firmware/ericOS-v1.7.uf2
+
+--build-log takes saved arduino-cli output and adds the Program and Static RAM rows.
 """
+import argparse
+import hashlib
+import os
+import re
 import struct
 import sys
 
@@ -25,7 +36,8 @@ XIP_END = FLASH_BASE + (16 << 20)
 SAFE_ARM = 0x10FFFF00
 
 
-def main(path):
+def main(path, report=None):
+    """Verify path; if report is a dict, fill it with what the table needs."""
     data = open(path, "rb").read()
     if len(data) % 512:
         print("FAIL: %s is %d bytes, not a multiple of 512" % (path, len(data)))
@@ -80,16 +92,75 @@ def main(path):
                       % (blocks[position][0], blocks[position][2], blocks[position - 1][2]))
                 return 1
         families = {f for _i, _n, _a, f in blocks}
+        if report is not None and not is_safe:
+            report["flash"] = (low, high, ",".join(sorted(FAMILIES[f] for f in families)))
         print("  segment %-14s %5d blocks  0x%08x..0x%08x  %s"
               % ("ARM-safest" if is_safe else "flash", num_blocks, low, high,
                  ",".join(sorted(FAMILIES[f] for f in families))))
 
     print("OK: %s (%d blocks, %d bytes payload)" % (path, total, total * 256))
+    if report is not None:
+        report["blocks"] = total
+        report["payload"] = total * 256
+        report["sha256"] = hashlib.sha256(data).hexdigest()
     return 0
 
 
+def read_sizes(log_path):
+    """Program and static RAM lines from arduino-cli's compile output."""
+    text = open(log_path, encoding="utf-8", errors="replace").read()
+    sizes = {}
+    program = re.search(r"Sketch uses (\d+) bytes \((\d+)%\)", text)
+    ram = re.search(r"Global variables use (\d+) bytes \((\d+)%\).*?leaving (\d+) bytes", text)
+    if program:
+        sizes["program"] = "%s B (%s%%)" % ("{:,}".format(int(program.group(1))), program.group(2))
+    if ram:
+        sizes["ram"] = "%s B (%s%%), %s B free" % ("{:,}".format(int(ram.group(1))), ram.group(2),
+                                                 "{:,}".format(int(ram.group(3))))
+    return sizes
+
+
+def print_markdown(path, version, report, sizes):
+    rows = [("Version", version)]
+    rows.append(("Firmware", "[`%s`](%s)" % (path, path)))
+    rows.append(("SHA-256", "`%s`" % report["sha256"]))
+    rows.append(("UF2", "%s blocks, %s B payload" % ("{:,}".format(report["blocks"]),
+                                                     "{:,}".format(report["payload"]))))
+    if "flash" in report:
+        low, high, family = report["flash"]
+        rows.append(("Flash range", "`0x%08x..0x%08x` (%s)" % (low, high, family)))
+    if "program" in sizes:
+        rows.append(("Program", sizes["program"]))
+    if "ram" in sizes:
+        rows.append(("Static RAM", sizes["ram"]))
+    rows.append(("License", "[MIT](LICENSE)"))
+    print()
+    print("| | |")
+    print("|---|---|")
+    for name, value in rows:
+        print("| %s | %s |" % (name, value))
+
+
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        print("usage: %s <file.uf2>" % sys.argv[0])
-        sys.exit(2)
-    sys.exit(main(sys.argv[1]))
+    parser = argparse.ArgumentParser(description="Check a .uf2 before copying it to the Pico.")
+    parser.add_argument("uf2", help="the .uf2 file")
+    parser.add_argument("--markdown", action="store_true",
+                        help="also print the README's release table rows for this image")
+    parser.add_argument("--version", help="version for the table (default: from the file name)")
+    parser.add_argument("--build-log", help="saved arduino-cli output, for the size rows")
+    args = parser.parse_args()
+    if not args.markdown:
+        sys.exit(main(args.uf2))
+    report = {}
+    status = main(args.uf2, report)
+    if status:
+        sys.exit(status)
+    version = args.version
+    if not version:
+        match = re.search(r"(v\d+(?:\.\d+)*)", os.path.basename(args.uf2))
+        version = match.group(1) if match else "?"
+    sizes = read_sizes(args.build_log) if args.build_log else {}
+    if args.build_log and not sizes:
+        print("note: no size lines found in %s" % args.build_log, file=sys.stderr)
+    print_markdown(args.uf2, version, report, sizes)
+    sys.exit(0)
