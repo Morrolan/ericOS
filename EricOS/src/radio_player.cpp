@@ -22,6 +22,7 @@ constexpr uint32_t CONNECT_WINDOW_MS = 15000UL;
 
 constexpr char ConfigDir[] = "/ERIC";
 constexpr char ConfigPath[] = "/ERIC/RADIO.CFG";
+constexpr char LastPath[] = "/ERIC/LASTSTN.CFG";
 
 struct Station {
   char name[32];
@@ -127,6 +128,24 @@ AudioOutputPWM &output = EricAudioEngine::output();
 uint32_t startedAt = 0;
 uint32_t framesAtStart = 0;
 
+// Only written when the station changes, to spare the card.
+void rememberStation(const char *name) {
+  if (!SD.exists(ConfigDir)) return;   // no card, or nowhere to put it
+  char saved[sizeof(Station::name)] = "";
+  File file = SD.open(LastPath, FILE_READ);
+  if (file) {
+    const size_t length = file.readBytesUntil('\n', saved, sizeof(saved) - 1);
+    saved[length] = '\0';
+    file.close();
+  }
+  if (strcmp(saved, name) == 0) return;
+  SD.remove(LastPath);
+  file = SD.open(LastPath, FILE_WRITE);
+  if (!file) return;
+  file.println(name);
+  file.close();
+}
+
 void setMessage(const char *value) {
   strncpy(currentMessage, value, sizeof(currentMessage) - 1);
   currentMessage[sizeof(currentMessage) - 1] = '\0';
@@ -171,6 +190,21 @@ void loadStations(bool sdReady) {
 unsigned char stationCount() { return count; }
 unsigned char skippedStations() { return skipped; }
 bool stationsFromCard() { return fromCard; }
+
+int lastStation(bool sdReady) {
+  if (!sdReady) return -1;
+  File file = SD.open(LastPath, FILE_READ);
+  if (!file) return -1;
+  char name[sizeof(Station::name)];
+  size_t length = file.readBytesUntil('\n', name, sizeof(name) - 1);
+  file.close();
+  while (length && (name[length - 1] == '\r' || name[length - 1] == ' ')) --length;
+  name[length] = '\0';
+  for (unsigned char i = 0; i < count; ++i) {
+    if (strcmp(stations[i].name, name) == 0) return i;
+  }
+  return -1;
+}
 
 bool play(unsigned char stationIndex) {
   stop();
@@ -218,6 +252,7 @@ bool play(unsigned char stationIndex) {
     setMessage("AUDIO OUTPUT DID NOT START");
     return false;
   }
+  rememberStation(stations[stationIndex].name);
   currentState = State::Connecting;
   startedAt = millis();
   framesAtStart = decoder.framesDecoded();
