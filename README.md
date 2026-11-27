@@ -98,6 +98,8 @@ SOMAFM GROOVE SALAD | AMBIENT / DOWNTEMPO | http://ice1.somafm.com/groovesalad-1
 
 The genre is optional (`NAME | URL`). The list is read again each time R.A.D.I.O. opens.
 Delete the file to get the built-in list back. Without a card the built-in list is used.
+R.A.D.I.O. opens on the station you last tuned (it's kept by name in
+`/ERIC/LASTSTN.CFG`); press ENTER to play it.
 
 | Station | Genre | Stream |
 |---|---|---|

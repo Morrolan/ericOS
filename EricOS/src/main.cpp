@@ -2792,8 +2792,12 @@ void handleNetworkKey(uint8_t key) {
 
 void openRadioWorkspace() {
   EricRadio::loadStations(sdReady);
-  radioSelection = 0;
-  radioScroll = 0;
+  // Start on the station played last time (selected, not tuned), or the one on air.
+  const EricRadio::State current = EricRadio::state();
+  const int last = (current == EricRadio::State::Connecting || current == EricRadio::State::Playing)
+                       ? EricRadio::station() : EricRadio::lastStation(sdReady);
+  radioSelection = last > 0 ? static_cast<uint8_t>(last) : 0;
+  radioScroll = radioSelection >= RADIO_VISIBLE_ROWS ? radioSelection - RADIO_VISIBLE_ROWS + 1 : 0;
   lastRadioState = EricRadio::state();
   switchApp(AppId::Radio);
 }
