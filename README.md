@@ -157,6 +157,20 @@ MP3 only, so `https://`, AAC, Ogg and HLS streams won't play. A URL can also be 
 each `http://` entry of a playlist in turn until one answers with MP3. Lines that don't
 fit are skipped, and the radio screen says how many.
 
+## Clock
+
+Once Wi-Fi is connected, the status bar shows the time, set over NTP. It shows UTC
+until you set your time zone in `/ERIC/CLOCK.CFG` (created the first time the card is
+read) as a POSIX TZ string, which carries the daylight-saving rules:
+
+```
+TZ=GMT0BST,M3.5.0/1,M10.5.0
+24H=1
+```
+
+The file lists common zones. `24H=0` switches to a 12-hour clock. Changes apply at the
+next boot.
+
 ## T.R.A.C.K.S. keys
 
 | Key | Function |

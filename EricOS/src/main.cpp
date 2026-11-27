@@ -11,6 +11,7 @@
 #include "file_types.h"
 #include "audio_player.h"
 #include "radio_player.h"
+#include "status_clock.h"
 #include "gameboy.h"
 #include "bmp_viewer.h"
 #include "jpeg_viewer.h"
@@ -170,6 +171,8 @@ void drawSettings();
 void drawSettingsRow(uint8_t index);
 void drawSettingsStatus();
 void handleSystemKey(uint8_t key);
+void drawClockStatus();
+void serviceClockStatus();
 void drawFooter(const char *value);
 void drawBootScreen();
 void drawHomeTile(HomeTile tile, int16_t x, int16_t y, int16_t w, int16_t h, const char *icon, const char *name, const char *detail, const char *detailLine2, bool focused);
@@ -758,6 +761,25 @@ void serviceBatteryStatus() {
   if (activeApp == AppId::SystemInfo && systemSettingsOpen) drawSettingsRow(3);
 }
 
+// Clock left of the status icons, right-aligned to x=232 so it clears the longest
+// header subtitle; blank until NTP has set the time.
+int32_t clockMinuteShown = -1;
+uint32_t lastClockCheckAt = 0;
+
+void drawClockStatus() {
+  char value[8];
+  clockMinuteShown = EricClock::format(value, sizeof(value));
+  display.fillRect(196, 6, 37, 10, COLOR_BLACK);
+  if (value[0] != '\0') text(COLOR_MUTED, 1, 196, 8, value);
+}
+
+void serviceClockStatus() {
+  if (millis() - lastClockCheckAt < 1000UL) return;
+  lastClockCheckAt = millis();
+  char value[8];
+  if (EricClock::format(value, sizeof(value)) != clockMinuteShown) drawClockStatus();
+}
+
 void drawTopBar(const char *title, const char *subtitle) {
   display.fillRect(0, 0, SCREEN_W, 52, COLOR_BLACK);
   display.fillRect(SAFE_LEFT, HEADER_DIVIDER_Y, SAFE_WIDTH, 2, COLOR_ACCENT);
@@ -770,6 +792,7 @@ void drawTopBar(const char *title, const char *subtitle) {
   drawWirelessStatusIcon();
   drawStorageStatusIcon();
   drawBatteryStatusIcon();
+  drawClockStatus();
 }
 
 void drawFooter(const char *value) {
@@ -4581,12 +4604,14 @@ void loop() {
       updateTransferStatusLines();
     }
   }
+  EricClock::service(sdReady);
   // The Game Boy streams its ROM from the card, so the card is never remounted
   // while that app is open; a change is picked up on the way out.
   if (activeApp != AppId::GameBoy) {
     serviceWirelessStatusIcon();
     serviceStorageStatus();
     serviceBatteryStatus();
+    serviceClockStatus();
   }
   
   
