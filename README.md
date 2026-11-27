@@ -149,9 +149,11 @@ Delete the file to get the built-in list back. Without a card the built-in list 
 | FIP (Radio France) | Eclectic | `http://icecast.radiofrance.fr/fip-midfi.mp3` |
 | WFMU Freeform Radio | Freeform | `http://stream0.wfmu.org/freeform-128k.mp3` |
 
-Streams must be plain `http://` MP3 (no `https://`, AAC, HLS or `.pls`/`.m3u` playlists):
-the compatibility audio shim has no TLS and decodes MP3 only. Lines that don't fit are
-skipped, and the radio screen says how many.
+Streams must be plain `http://` MP3: the compatibility audio shim has no TLS and decodes
+MP3 only, so `https://`, AAC, Ogg and HLS streams won't play. A URL can also be a `.pls` or
+`.m3u` playlist, or one that redirects: R.A.D.I.O. follows up to four redirects and tries
+each `http://` entry of a playlist in turn until one answers with MP3. Lines that don't
+fit are skipped, and the radio screen says how many.
 
 ## T.R.A.C.K.S. keys
 

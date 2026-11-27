@@ -84,7 +84,7 @@ bool writeDefaults() {
   File file = SD.open(ConfigPath, FILE_WRITE);
   if (!file) return false;
   file.println("# R.A.D.I.O. stations, one per line: NAME | GENRE | URL");
-  file.println("# Plain http:// MP3 streams only (no https, AAC or playlists).");
+  file.println("# Plain http:// MP3 streams or .pls/.m3u playlists of them (no https or AAC).");
   file.print("# Up to "); file.print(EricRadio::MaxStations); file.println(" stations. Lines starting with # are ignored.");
   for (unsigned char i = 0; i < DefaultCount; ++i) {
     file.print(Defaults[i].name); file.print(" | ");

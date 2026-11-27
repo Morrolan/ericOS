@@ -21,13 +21,154 @@ uint32_t waitedMs(uint32_t started) {
 AudioFileSourceICYStream::AudioFileSourceICYStream(const char *url, uint32_t connectTimeoutMs)
   : _url(url == nullptr ? "" : url) {
   if (_url.length() == 0) return;
-  if (!parseUrl()) return;
   connectTimeoutMs = connectTimeoutMs == 0 ? 1 : connectTimeoutMs;
+  const String first = _url;
   const uint32_t started = millis();
   while (waitedMs(started) < connectTimeoutMs) {
-    if (connect()) return;
+    if (openChain(first, 0)) return;
+    // A definite answer (404, HTTPS, a playlist with nothing usable) won't change.
+    if (!_retryable) return;
     delay(50);
   }
+}
+
+namespace {
+constexpr uint8_t MaxHops = 4;
+constexpr uint8_t MaxCandidates = 4;
+constexpr size_t MaxPlaylistBytes = 2048;
+
+bool endsWithIgnoreCase(const String &value, const char *suffix) {
+  const size_t length = strlen(suffix);
+  if (value.length() < length) return false;
+  return value.substring(value.length() - length).equalsIgnoreCase(suffix);
+}
+
+// Location may be absolute, host-relative ("/x") or relative to the current path.
+String resolveLocation(const String &location, const String &host, uint16_t port, const String &path) {
+  if (location.indexOf("://") > 0) return location;
+  String base = "http://" + host;
+  if (port != 80) base += ":" + String(port);
+  if (location.startsWith("/")) return base + location;
+  const int slash = path.lastIndexOf('/');
+  return base + (slash >= 0 ? path.substring(0, slash + 1) : String("/")) + location;
+}
+}
+
+bool AudioFileSourceICYStream::openChain(const String &url, uint8_t hops) {
+  _retryable = false;
+  if (hops > MaxHops) {
+    _httpStatus = 0;
+    _httpReason = "TOO MANY REDIRECTS";
+    return false;
+  }
+  _url = url;
+  _port = 80;
+  if (!parseUrl()) {
+    if (hops > 0 && url.startsWith("https://")) _httpReason = "REDIRECT TO HTTPS";
+    return false;
+  }
+  if (!connect()) return false;
+
+  if (_httpStatus == 301 || _httpStatus == 302 || _httpStatus == 303 || _httpStatus == 307 || _httpStatus == 308) {
+    _client.stop();
+    _open = false;
+    if (_location.length() == 0) {
+      _httpReason = "REDIRECT WITHOUT LOCATION";
+      return false;
+    }
+    return openChain(resolveLocation(_location, _host, _port, _path), hops + 1);
+  }
+  if (_httpStatus != 200) {
+    _client.stop();
+    _open = false;
+    return false;
+  }
+
+  if (isPlaylist()) {
+    String candidates[MaxCandidates];
+    uint8_t found = 0;
+    readPlaylist(candidates, MaxCandidates, found);
+    _client.stop();
+    _open = false;
+    if (found == 0) {
+      _httpStatus = 0;   // readPlaylist() left the reason
+      return false;
+    }
+    // Try each entry in order: some lists put an AAC or HTTPS stream first.
+    for (uint8_t i = 0; i < found; ++i) {
+      if (openChain(candidates[i], hops + 1)) return true;
+    }
+    return false;
+  }
+
+  // The decoder is MP3-only; say so instead of failing later as a decoder error.
+  String type = _contentType;
+  type.toLowerCase();
+  if (type.indexOf("aac") >= 0 || type.indexOf("ogg") >= 0 || type.indexOf("flac") >= 0 || type.indexOf("opus") >= 0) {
+    _client.stop();
+    _open = false;
+    _httpStatus = 0;
+    _httpReason = type.indexOf("aac") >= 0 ? "AAC STREAM UNSUPPORTED" : "STREAM FORMAT UNSUPPORTED";
+    return false;
+  }
+  if (_metaInterval > 0) _metaLeft = _metaInterval;
+  return true;
+}
+
+bool AudioFileSourceICYStream::isPlaylist() const {
+  String type = _contentType;
+  type.toLowerCase();
+  if (type.indexOf("scpls") >= 0 || type.indexOf("mpegurl") >= 0) return true;
+  String path = _path;
+  const int query = path.indexOf('?');
+  if (query >= 0) path = path.substring(0, query);
+  return endsWithIgnoreCase(path, ".pls") || endsWithIgnoreCase(path, ".m3u");
+}
+
+// Collects http(s) entries: "FileN=url" lines in .pls, non-# lines in .m3u.
+// HLS (.m3u8 with #EXT-X- tags) lists segments, not a stream, so it yields nothing.
+bool AudioFileSourceICYStream::readPlaylist(String *candidates, uint8_t maxCandidates, uint8_t &found) {
+  found = 0;
+  size_t total = 0;
+  bool hls = false;
+  bool sawHttps = false;
+  const uint32_t started = millis();
+  String line;
+  auto takeLine = [&]() {
+    line.trim();
+    if (line.startsWith("#EXT-X-")) hls = true;
+    String entry;
+    if (line.length() > 4 && line.substring(0, 4).equalsIgnoreCase("file")) {
+      const int equals = line.indexOf('=');
+      if (equals > 0) entry = line.substring(equals + 1);
+    } else if (line.length() > 0 && line[0] != '#' && line[0] != '[') {
+      entry = line;
+    }
+    entry.trim();
+    line = "";
+    if (entry.startsWith("https://")) sawHttps = true;
+    if (entry.startsWith("http://") && found < maxCandidates) candidates[found++] = entry;
+  };
+  while (total < MaxPlaylistBytes && waitedMs(started) < 4000UL) {
+    if (!_client.available()) {
+      if (!_client.connected()) break;
+      delay(2);
+      continue;
+    }
+    const int value = _client.read();
+    if (value < 0) break;
+    ++total;
+    if (value == '\n' || value == '\r') takeLine();
+    else if (line.length() < 200) line += static_cast<char>(value);
+  }
+  takeLine();   // a last line without a newline
+  if (hls) found = 0;
+  if (found == 0) {
+    if (hls) _httpReason = "HLS PLAYLIST UNSUPPORTED";
+    else if (sawHttps) _httpReason = "PLAYLIST IS HTTPS ONLY";
+    else _httpReason = "PLAYLIST HAS NO HTTP STREAM";
+  }
+  return found > 0;
 }
 
 bool AudioFileSourceICYStream::parseUrl() {
@@ -74,28 +215,30 @@ bool AudioFileSourceICYStream::connect() {
   _client.stop();
   _httpStatus = 0;
   _httpReason = "";
+  _location = "";
+  _contentType = "";
+  _open = false;
   _eof = false;
   _metaInterval = 0;
   _metaLeft = 0;
   if (!_client.connect(_host, _port)) {
     _httpReason = "NO CONNECTION";
+    _retryable = true;
     return false;
   }
   if (!sendRequest()) {
     _client.stop();
+    _retryable = true;
     return false;
   }
   if (!readStatusLine()) {
     _client.stop();
+    _retryable = _httpReason == "NO RESPONSE";
     return false;
   }
   readHeaders();
   _open = _httpStatus == 200;
-  if (!_open) {
-    _client.stop();
-    return false;
-  }
-  if (_metaInterval > 0) _metaLeft = _metaInterval;
+  // Redirects and errors are judged by openChain(), which closes the connection.
   return true;
 }
 
@@ -123,7 +266,8 @@ bool AudioFileSourceICYStream::readStatusLine() {
     delay(2);
   }
   const String status = _client.readStringUntil('\n');
-  if (!status.startsWith("HTTP/1.")) {
+  // SHOUTcast v1 servers answer "ICY 200 OK" instead of an HTTP status line.
+  if (!status.startsWith("HTTP/1.") && !status.startsWith("ICY ")) {
     _httpReason = "NOT HTTP";
     return false;
   }
@@ -160,15 +304,14 @@ void AudioFileSourceICYStream::readHeaders() {
     line.trim();
     if (line.length() == 0) return; 
     
-    const String lower = line.substring(0, 3);
-    if (lower.equalsIgnoreCase("icy")) {
-      const int colon = line.indexOf(':');
-      if (colon > 0) {
-        const String name = line.substring(0, colon);
-        const String value = line.substring(colon + 1);
-        if (name.equalsIgnoreCase("icy-metaint")) _metaInterval = value.toInt();
-      }
-    }
+    const int colon = line.indexOf(':');
+    if (colon <= 0) continue;
+    const String name = line.substring(0, colon);
+    String value = line.substring(colon + 1);
+    value.trim();
+    if (name.equalsIgnoreCase("icy-metaint")) _metaInterval = value.toInt();
+    else if (name.equalsIgnoreCase("location")) _location = value;
+    else if (name.equalsIgnoreCase("content-type")) _contentType = value;
   }
 }
 
