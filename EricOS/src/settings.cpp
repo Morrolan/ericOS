@@ -59,7 +59,9 @@ void load() {
   // the first boot of this firmware changes nothing visible.
   uint8_t pwm = 0;
   brightnessKnown = false;
-  if (EricBoard::readScreenBacklight(pwm)) { values.brightness = levelFromPwm(pwm, BrightnessMin, BrightnessMax); brightnessKnown = true; }
+  bool brightnessFromFile = false;
+  const bool backlightRead = EricBoard::readScreenBacklight(pwm);
+  if (backlightRead) { values.brightness = levelFromPwm(pwm, BrightnessMin, BrightnessMax); brightnessKnown = true; }
   if (EricBoard::readKeyboardBacklight(pwm)) values.keylight = keylightFromPwm(pwm);
   if (EricStorage::isReady()) {
     File file = SD.open(SettingsPath, FILE_READ);
@@ -74,7 +76,7 @@ void load() {
         }
         while (length && line[length - 1] == '\r') --length;
         line[length] = '\0';
-        if (applyNumber(line, "BRIGHTNESS=", BrightnessMin, BrightnessMax, values.brightness)) brightnessKnown = true;
+        if (applyNumber(line, "BRIGHTNESS=", BrightnessMin, BrightnessMax, values.brightness)) brightnessKnown = brightnessFromFile = true;
         applyNumber(line, "KEYLIGHT=", 0, KeylightMax, values.keylight);
         applyNumber(line, "VOLUME=", 0, VolumeMax, values.volume);
         uint8_t minutes = 0;
@@ -90,6 +92,9 @@ void load() {
       file.close();
     }
   }
+  // The controller keeps its PWM across a Pico reset, so after a crash while the
+  // screen was dimmed it reads back as the dim step. Don't adopt that as the level.
+  if (backlightRead && !brightnessFromFile && pwm <= 16) values.brightness = Values().brightness;
   applyAll();
 }
 
