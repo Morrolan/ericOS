@@ -5,6 +5,7 @@
 #include <WiFi.h>
 #include <hardware/clocks.h>
 #include <Arduino_GFX_Library.h>
+#include "crt_display.h"
 #include "eric_config.h"
 #include "keyboard.h"
 #include "storage.h"
@@ -254,7 +255,7 @@ Arduino_RPiPicoSPI lcdBus(LCD_DC, LCD_CS, LCD_SCK, LCD_MOSI, LCD_MISO, spi1);
 
 
 
-Arduino_ILI9488_18bit display(&lcdBus, LCD_RST, 0, false);
+CrtDisplay display(&lcdBus, LCD_RST, 0, false);
 
 
 
@@ -284,7 +285,8 @@ uint16_t phosphorShade(const EricSettings::Phosphor &p, uint8_t level) {
   return static_cast<uint16_t>((r << 11) | (g << 5) | b);
 }
 
-// Recolour the palette from the setting. Screens drawn after this use it.
+// Recolour the palette and set the scanlines from the settings. Screens drawn
+// after this use them.
 void applyScreenColour() {
   const EricSettings::Phosphor &p = EricSettings::Colours[EricSettings::current().colour];
   COLOR_SURFACE = phosphorShade(p, 4);
@@ -296,6 +298,9 @@ void applyScreenColour() {
   COLOR_GREEN = phosphorShade(p, 47);
   COLOR_HIGHLIGHT = phosphorShade(p, 63);
   EricGameBoy::setShades(COLOR_BLACK, COLOR_SURFACE_2, COLOR_MUTED, COLOR_TEXT);
+  const uint16_t scanlines = EricSettings::ScanlineLevels[EricSettings::current().scanlines];
+  display.setScanlineLevel(scanlines);
+  EricGameBoy::setScanlines(scanlines);
 }
 
 constexpr uint8_t MAX_COMMAND = 39;
@@ -458,10 +463,14 @@ bool batteryChecked = false;
 // S.Y.S.T.E.M. shows its info page, or with ENTER the settings page.
 bool systemSettingsOpen = false;
 uint8_t settingsSelection = 0;
-constexpr uint8_t SETTINGS_ROWS = 6;   // brightness, keyboard light, volume, screen dim, colour, battery
-constexpr uint8_t SETTINGS_EDITABLE_ROWS = 5;
+uint8_t settingsScroll = 0;   // first row on screen
+// brightness, keyboard light, volume, screen dim, colour, scanlines, battery
+constexpr uint8_t SETTINGS_ROWS = 7;
+constexpr uint8_t SETTINGS_EDITABLE_ROWS = 6;
 constexpr uint8_t SETTINGS_COLOUR_ROW = 4;
-constexpr uint8_t SETTINGS_BATTERY_ROW = 5;
+constexpr uint8_t SETTINGS_SCANLINE_ROW = 5;
+constexpr uint8_t SETTINGS_BATTERY_ROW = 6;
+constexpr uint8_t SETTINGS_VISIBLE_ROWS = 5;   // the page scrolls past this
 
 
 
@@ -1057,21 +1066,24 @@ void drawSystemInfo() {
 }
 
 constexpr int16_t SETTINGS_ROW_Y = 80;
-constexpr int16_t SETTINGS_ROW_STEP = 28;
+constexpr int16_t SETTINGS_ROW_STEP = 32;
 constexpr int16_t SETTINGS_BAR_X = 160;
 constexpr int16_t SETTINGS_BAR_W = 132;
 
 void drawSettingsRow(uint8_t index) {
-  if (index >= SETTINGS_ROWS) return;
-  const int16_t y = SETTINGS_ROW_Y + index * SETTINGS_ROW_STEP;
+  if (index >= SETTINGS_ROWS || index < settingsScroll || index >= settingsScroll + SETTINGS_VISIBLE_ROWS) return;
+  const int16_t y = SETTINGS_ROW_Y + (index - settingsScroll) * SETTINGS_ROW_STEP;
   const bool selected = index == settingsSelection;
   display.fillRect(14, y - 4, 292, SETTINGS_ROW_STEP - 4, COLOR_BLACK);
   if (selected) display.fillRoundRect(14, y - 4, 292, SETTINGS_ROW_STEP - 4, 3, COLOR_SURFACE_2);
   const uint16_t labelColor = selected ? COLOR_TEXT : COLOR_MUTED;
   const EricSettings::Values &v = EricSettings::current();
-  static const char *const LABELS[SETTINGS_ROWS] = {"SCREEN BRIGHTNESS", "KEYBOARD LIGHT", "VOLUME", "DIM SCREEN AFTER", "SCREEN COLOUR", "BATTERY"};
+  static const char *const LABELS[SETTINGS_ROWS] = {"SCREEN BRIGHTNESS", "KEYBOARD LIGHT", "VOLUME", "DIM SCREEN AFTER", "SCREEN COLOUR", "CRT SCANLINES", "BATTERY"};
   text(labelColor, 1, 22, y, selected && index < SETTINGS_EDITABLE_ROWS ? ">" : " ");
   text(labelColor, 1, 34, y, LABELS[index]);
+  // Arrows at the right edge when there are more rows above or below.
+  if (index == settingsScroll && settingsScroll > 0) text(COLOR_MUTED, 1, 298, y, "^");
+  if (index == settingsScroll + SETTINGS_VISIBLE_ROWS - 1 && index + 1 < SETTINGS_ROWS) text(COLOR_MUTED, 1, 298, y + 12, "v");
 
   char value[24];
   uint8_t level = 0;
@@ -1097,6 +1109,11 @@ void drawSettingsRow(uint8_t index) {
     for (uint8_t i = 0; i < 4; ++i) display.fillRect(SETTINGS_BAR_X + i * 34, y + 12, 30, 8, shades[i]);
     return;
   }
+  else if (index == SETTINGS_SCANLINE_ROW) {
+    level = v.scanlines;
+    maxLevel = EricSettings::ScanlineChoices - 1;
+    strcpy(value, EricSettings::ScanlineNames[level]);
+  }
   else {
     if (!EricBoard::hasBattery()) strcpy(value, "UPDATE CONTROLLER FW");
     else if (batteryPercent < 0) strcpy(value, "NOT REPORTED");
@@ -1115,7 +1132,7 @@ void drawSettingsRow(uint8_t index) {
 // backlight change, so a setting that does not take can be told apart from one
 // the controller refused.
 void drawSettingsStatus() {
-  const int16_t y = SETTINGS_ROW_Y + SETTINGS_ROWS * SETTINGS_ROW_STEP + 16;
+  const int16_t y = SETTINGS_ROW_Y + SETTINGS_VISIBLE_ROWS * SETTINGS_ROW_STEP + 16;
   display.fillRect(14, y - 2, 292, 12, COLOR_BLACK);
   const int reply = EricSettings::lastControllerReply();
   if (reply == -2) return;
@@ -1139,7 +1156,7 @@ void drawControllerFirmware() {
   else if (EricBoard::firmwareVersion()) snprintf(line, sizeof(line), "CONTROLLER FIRMWARE: V%u.%u",
                                                   EricBoard::firmwareVersion() >> 4, EricBoard::firmwareVersion() & 0x0F);
   else strcpy(line, "CONTROLLER FIRMWARE: 2025 UPDATE");
-  const int16_t y = SETTINGS_ROW_Y + SETTINGS_ROWS * SETTINGS_ROW_STEP + 30;
+  const int16_t y = SETTINGS_ROW_Y + SETTINGS_VISIBLE_ROWS * SETTINGS_ROW_STEP + 30;
   display.fillRect(14, y - 2, 292, 12, COLOR_BLACK);
   text(needsUpdate ? COLOR_TEXT : COLOR_MUTED, 1, 22, y, line);
 }
@@ -1150,7 +1167,7 @@ void drawSettings() {
   for (uint8_t i = 0; i < SETTINGS_ROWS; ++i) drawSettingsRow(i);
   drawSettingsStatus();
   drawControllerFirmware();
-  text(COLOR_MUTED, 1, 22, SETTINGS_ROW_Y + SETTINGS_ROWS * SETTINGS_ROW_STEP + 2,
+  text(COLOR_MUTED, 1, 22, SETTINGS_ROW_Y + SETTINGS_VISIBLE_ROWS * SETTINGS_ROW_STEP + 2,
        sdReady ? "SAVED TO /ERIC/SETTINGS.CFG ON BACK" : "NO SD CARD - CHANGES LAST UNTIL POWER OFF");
   drawFooter("UP/DOWN CHOOSE  LEFT/RIGHT ADJUST  BACK SAVE");
 }
@@ -1160,6 +1177,7 @@ void handleSystemKey(uint8_t key) {
     if (key == KEY_ENTER || key == 0x0D || key == KEY_JOY_CENTER) {
       systemSettingsOpen = true;
       settingsSelection = 0;
+      settingsScroll = 0;
       drawSettings();
     } else if (key == KEY_BACK) {
       goBack();
@@ -1177,7 +1195,18 @@ void handleSystemKey(uint8_t key) {
     const bool up = key == KEY_UP || key == KEY_JOY_UP;
     if (up && settingsSelection) --settingsSelection;
     else if (!up && settingsSelection + 1 < SETTINGS_EDITABLE_ROWS) ++settingsSelection;
-    if (previous != settingsSelection) { drawSettingsRow(previous); drawSettingsRow(settingsSelection); }
+    if (previous == settingsSelection) return;
+    // Keep the selection on screen, and show the battery row under the last setting.
+    const uint8_t previousScroll = settingsScroll;
+    if (settingsSelection < settingsScroll) settingsScroll = settingsSelection;
+    if (settingsSelection >= settingsScroll + SETTINGS_VISIBLE_ROWS) settingsScroll = settingsSelection - SETTINGS_VISIBLE_ROWS + 1;
+    if (settingsSelection + 1 == SETTINGS_EDITABLE_ROWS) settingsScroll = SETTINGS_ROWS - SETTINGS_VISIBLE_ROWS;
+    if (settingsScroll != previousScroll) {
+      for (uint8_t i = 0; i < SETTINGS_ROWS; ++i) drawSettingsRow(i);
+    } else {
+      drawSettingsRow(previous);
+      drawSettingsRow(settingsSelection);
+    }
     return;
   }
   const bool left = key == KEY_LEFT || key == KEY_JOY_LEFT;
@@ -1207,6 +1236,13 @@ void handleSystemKey(uint8_t key) {
     // Wraps round, and recolours the whole page so the choice can be seen.
     v.colour = left ? (v.colour + EricSettings::ColourChoices - 1) % EricSettings::ColourChoices
                     : (v.colour + 1) % EricSettings::ColourChoices;
+    applyScreenColour();
+    drawSettings();
+    return;
+  } else if (settingsSelection == SETTINGS_SCANLINE_ROW) {
+    if (left && v.scanlines) --v.scanlines;
+    else if (right && v.scanlines + 1 < EricSettings::ScanlineChoices) ++v.scanlines;
+    else return;
     applyScreenColour();
     drawSettings();
     return;
