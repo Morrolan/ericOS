@@ -690,7 +690,7 @@ void drawBootScreen() {
   
   text(COLOR_TEXT, 1, 82, 174, "E.R.I.C by DeLaCruz Systems");
   
-  text(COLOR_MUTED, 1, 142, 190, "v1.0.0");
+  text(COLOR_MUTED, 1, 148, 190, "v1.7");
   text(COLOR_MUTED, 1, 112, 232, "INITIALIZING...");
   
   // The start-up chirp plays during the pause.
@@ -1063,7 +1063,7 @@ void drawSystemInfo() {
 
   text(COLOR_TEXT, 1, 20, 144, "CORE HARDWARE:  E.R.I.C.");
   text(COLOR_MUTED, 1, 20, 155, "[ Embedded RP2350 Interactive Computer ]");
-  text(COLOR_TEXT, 1, 20, 166, "OPERATING SYS:  S.Y.S.T.E.M. v1.0.0");
+  text(COLOR_TEXT, 1, 20, 166, "OPERATING SYS:  S.Y.S.T.E.M. v1.7");
   text(COLOR_MUTED, 1, 20, 177, "[ Super Young System That Electronically Manages ]");
   text(COLOR_TEXT, 1, 20, 188, "COMMAND SHELL:  S.H.E.L.L.");
   text(COLOR_MUTED, 1, 20, 199, "[ Somehow Handling Every Line Literally ]");

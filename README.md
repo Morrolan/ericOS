@@ -13,29 +13,36 @@ contribution straightforward for the community.
 
 | | |
 |---|---|
-| Version | v1.6 |
-| Firmware | [`firmware/ericOS-v1.6.uf2`](firmware/ericOS-v1.6.uf2) |
-| SHA-256 | `0358c2a3e25709e8e35ccb852cf839c844a993b1019e3b8244e2bba58a38c376` |
-| UF2 | 2,992 blocks, 765,952 B payload |
-| Flash range | `0x10000000..0x100bb000` (RP2350_RISCV) |
-| Program | 732,824 B (23%) |
-| Static RAM | 410,372 B (78%), 113,916 B free |
+| Version | v1.7 |
+| Firmware | [`firmware/ericOS-v1.7.uf2`](firmware/ericOS-v1.7.uf2) |
+| SHA-256 | `da7eadfe57d502e16b4463dddb6e728bd50cf846237d51e9197126ed5fba9271` |
+| UF2 | 3,146 blocks, 805,376 B payload |
+| Flash range | `0x10000000..0x100c4a00` (RP2350_RISCV) |
+| Program | 771,932 B (24%) |
+| Static RAM | 418,912 B (79%), 105,376 B free |
 | License | [MIT](LICENSE) |
 
-Every shipped feature was confirmed on hardware: **S.O.U.N.D.**, **R.A.D.I.O.**,
+Every v1.6 feature was confirmed on hardware: **S.O.U.N.D.**, **R.A.D.I.O.**,
 **F.I.L.E.S.**, **G.A.M.E.**, **S.T.O.R.M.**, **T.R.A.C.K.S.**, image viewing, A.D.D.,
 and phone file transfer.
+
+v1.7 adds settings (brightness, keyboard light, volume, screen dimming, screen colour,
+CRT scanlines, a rolling scanline, start-up sound and key clicks), a battery and SD
+card status, a status-bar clock, Wi-Fi and radio stations from the SD card, radio
+playlists and now-playing titles, and W.E.B. Not yet confirmed on hardware in v1.7:
+the rolling scanline, the key clicks, the low-battery warning, and G.A.M.E. in the new
+screen colours.
 
 ## Install
 
 1. Hold **BOOTSEL** while powering the board, then connect USB.
-2. Copy `firmware/ericOS-v1.6.uf2` to the board's USB drive.
+2. Copy `firmware/ericOS-v1.7.uf2` to the board's USB drive.
 3. Eject the drive. The board reboots into ericOS automatically.
 
 To verify the image before copying:
 
 ```sh
-python3 verify_uf2.py firmware/ericOS-v1.6.uf2
+python3 verify_uf2.py firmware/ericOS-v1.7.uf2
 ```
 
 ## What is inside
