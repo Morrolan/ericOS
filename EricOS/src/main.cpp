@@ -4590,7 +4590,8 @@ void loop() {
   EricClock::service(sdReady);
   if (activeApp != AppId::GameBoy) {
     serviceWirelessStatusIcon();
-    serviceClockStatus();
+    // T.R.A.C.K.S. draws its own header without the top bar.
+    if (activeApp != AppId::Tracks) serviceClockStatus();
   }
   
   
