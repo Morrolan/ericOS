@@ -111,11 +111,13 @@ uint32_t identity = 0;
 
 
 
-const uint32_t scaledPairWords[4] = {
-  0x00000000UL, 
-  0x80018001UL, 
-  0xE003E003UL, 
-  0xE007E007UL  
+// Two output pixels per word, each byte-swapped RGB565 for the panel; the four
+// Game Boy shades, darkest first. setShades() follows the screen colour setting.
+uint32_t scaledPairWords[4] = {
+  0x00000000UL,
+  0x80018001UL,
+  0xE003E003UL,
+  0xE007E007UL
 };
 
 
@@ -556,6 +558,14 @@ void setButtons(uint8_t pressed, uint32_t holdMs) {
 void setPaused(bool value) {
   paused = value;
   if (value) { requestedButtons = 0; buttonHoldUntil = 0; }
+}
+
+void setShades(uint16_t darkest, uint16_t dark, uint16_t light, uint16_t lightest) {
+  const uint16_t shades[4] = {darkest, dark, light, lightest};
+  for (uint8_t i = 0; i < 4; ++i) {
+    const uint32_t swapped = static_cast<uint16_t>((shades[i] >> 8) | (shades[i] << 8));
+    scaledPairWords[i] = swapped | (swapped << 16);
+  }
 }
 
 void stop() {

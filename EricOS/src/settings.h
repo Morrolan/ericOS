@@ -8,6 +8,7 @@
 //   KEYLIGHT=0     keyboard backlight, 0 (off)..4
 //   VOLUME=8       audio level for S.O.U.N.D., R.A.D.I.O. and T.R.A.C.K.S., 0..10
 //   DIM=2          minutes without a key press before the screen dims; 0 = never
+//   COLOUR=GREEN   screen colour: GREEN, AMBER, WHITE or CYAN (COLOR= works too)
 //
 // Missing or out-of-range values keep their defaults; the backlight defaults are the
 // levels the keyboard controller already has.
@@ -19,12 +20,26 @@ constexpr uint8_t VolumeMax = 10;
 // The screen-dim choices, in minutes; Values::dim is an index into this.
 constexpr uint8_t DimMinutes[] = {0, 1, 2, 5, 10, 30};
 constexpr uint8_t DimChoices = sizeof(DimMinutes);
+// Screen colours, after the phosphors of old monochrome monitors. Every colour on
+// screen is a brightness of the chosen one. Values::colour is an index into this.
+struct Phosphor {
+  const char *name;
+  uint8_t r, g, b;
+};
+constexpr Phosphor Colours[] = {
+  {"GREEN", 0, 255, 0},     // P1, the original E.R.I.C. look
+  {"AMBER", 255, 176, 0},   // P3
+  {"WHITE", 230, 235, 255}, // P4, slightly cool
+  {"CYAN", 0, 230, 255},
+};
+constexpr uint8_t ColourChoices = sizeof(Colours) / sizeof(Colours[0]);
 
 struct Values {
   uint8_t brightness = 6;
   uint8_t keylight = 0;
   uint8_t volume = 8;   // 8/10 matches the gain the firmware always used
   uint8_t dim = 2;      // index into DimMinutes: 2 minutes
+  uint8_t colour = 0;   // index into Colours: green
 };
 
 Values &current();

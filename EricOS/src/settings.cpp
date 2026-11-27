@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include <SD.h>
+#include <strings.h>
 #include "settings.h"
 #include "board.h"
 #include "storage.h"
@@ -88,6 +89,15 @@ void load() {
           }
           values.dim = index;
         }
+        const char *colour = nullptr;
+        if (strncmp(line, "COLOUR=", 7) == 0) colour = line + 7;
+        else if (strncmp(line, "COLOR=", 6) == 0) colour = line + 6;
+        if (colour) {
+          while (*colour == ' ') ++colour;
+          for (uint8_t i = 0; i < ColourChoices; ++i) {
+            if (strncasecmp(colour, Colours[i].name, strlen(Colours[i].name)) == 0) { values.colour = i; break; }
+          }
+        }
       }
       file.close();
     }
@@ -104,12 +114,14 @@ bool save() {
   SD.remove(SettingsPath);
   File file = SD.open(SettingsPath, FILE_WRITE);
   if (!file) return false;
-  file.print("# E.R.I.C. settings. BRIGHTNESS 1-8, KEYLIGHT 0-4, VOLUME 0-10, DIM minutes (0 = off).\n");
+  file.print("# E.R.I.C. settings. BRIGHTNESS 1-8, KEYLIGHT 0-4, VOLUME 0-10, DIM minutes (0 = off),\n");
+  file.print("# COLOUR GREEN, AMBER, WHITE or CYAN.\n");
   // An unknown brightness is not saved, so it never overrides the controller's own.
   if (brightnessKnown) { file.print("BRIGHTNESS="); file.print(values.brightness); file.print("\n"); }
   file.print("KEYLIGHT="); file.print(values.keylight); file.print("\n");
   file.print("VOLUME="); file.print(values.volume); file.print("\n");
   file.print("DIM="); file.print(DimMinutes[values.dim]); file.print("\n");
+  file.print("COLOUR="); file.print(Colours[values.colour].name); file.print("\n");
   file.close();
   return true;
 }

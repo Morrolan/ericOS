@@ -264,14 +264,39 @@ Arduino_ILI9488_18bit display(&lcdBus, LCD_RST, 0, false);
 
 constexpr uint16_t COLOR_BLACK = 0x0000;
 constexpr uint16_t COLOR_BG = COLOR_BLACK;
-constexpr uint16_t COLOR_SURFACE = 0x0080;
-constexpr uint16_t COLOR_SURFACE_2 = 0x0180;
-constexpr uint16_t COLOR_TEXT = 0x07E0;
-constexpr uint16_t COLOR_MUTED = 0x03E0;
-constexpr uint16_t COLOR_ACCENT = 0x07E0;
-constexpr uint16_t COLOR_ACCENT_DARK = 0x01E0;
-constexpr uint16_t COLOR_GREEN = 0x05E0;
-constexpr uint16_t COLOR_HIGHLIGHT = 0x07E0;
+// Set from the screen colour setting by applyScreenColour(); these start as green.
+uint16_t COLOR_SURFACE = 0x0080;
+uint16_t COLOR_SURFACE_2 = 0x0180;
+uint16_t COLOR_TEXT = 0x07E0;
+uint16_t COLOR_MUTED = 0x03E0;
+uint16_t COLOR_ACCENT = 0x07E0;
+uint16_t COLOR_ACCENT_DARK = 0x01E0;
+uint16_t COLOR_GREEN = 0x05E0;
+uint16_t COLOR_HIGHLIGHT = 0x07E0;
+
+// One brightness of a phosphor as RGB565. The level is out of 63, the green
+// channel's range, so the green phosphor gives back exactly the values above.
+uint16_t phosphorShade(const EricSettings::Phosphor &p, uint8_t level) {
+  constexpr uint32_t Scale = 255UL * 63UL;
+  const uint32_t r = (p.r * 31UL * level + Scale / 2) / Scale;
+  const uint32_t g = (p.g * 63UL * level + Scale / 2) / Scale;
+  const uint32_t b = (p.b * 31UL * level + Scale / 2) / Scale;
+  return static_cast<uint16_t>((r << 11) | (g << 5) | b);
+}
+
+// Recolour the palette from the setting. Screens drawn after this use it.
+void applyScreenColour() {
+  const EricSettings::Phosphor &p = EricSettings::Colours[EricSettings::current().colour];
+  COLOR_SURFACE = phosphorShade(p, 4);
+  COLOR_SURFACE_2 = phosphorShade(p, 12);
+  COLOR_TEXT = phosphorShade(p, 63);
+  COLOR_MUTED = phosphorShade(p, 31);
+  COLOR_ACCENT = phosphorShade(p, 63);
+  COLOR_ACCENT_DARK = phosphorShade(p, 15);
+  COLOR_GREEN = phosphorShade(p, 47);
+  COLOR_HIGHLIGHT = phosphorShade(p, 63);
+  EricGameBoy::setShades(COLOR_BLACK, COLOR_SURFACE_2, COLOR_MUTED, COLOR_TEXT);
+}
 
 constexpr uint8_t MAX_COMMAND = 39;
 constexpr uint8_t HISTORY_LINES = 10;
@@ -422,8 +447,10 @@ bool batteryChecked = false;
 // S.Y.S.T.E.M. shows its info page, or with ENTER the settings page.
 bool systemSettingsOpen = false;
 uint8_t settingsSelection = 0;
-constexpr uint8_t SETTINGS_ROWS = 5;   // brightness, keyboard light, volume, screen dim, battery
-constexpr uint8_t SETTINGS_EDITABLE_ROWS = 4;
+constexpr uint8_t SETTINGS_ROWS = 6;   // brightness, keyboard light, volume, screen dim, colour, battery
+constexpr uint8_t SETTINGS_EDITABLE_ROWS = 5;
+constexpr uint8_t SETTINGS_COLOUR_ROW = 4;
+constexpr uint8_t SETTINGS_BATTERY_ROW = 5;
 
 
 
@@ -727,7 +754,7 @@ void serviceBatteryStatus() {
   batteryPercent = static_cast<int8_t>(percent);
   batteryCharging = charging;
   drawBatteryStatusIcon();
-  if (activeApp == AppId::SystemInfo && systemSettingsOpen) drawSettingsRow(4);
+  if (activeApp == AppId::SystemInfo && systemSettingsOpen) drawSettingsRow(SETTINGS_BATTERY_ROW);
   if (charging || percent >= 15) {
     lowBatteryWarned = false;
   } else if (percent <= 10 && !lowBatteryWarned && footerApp == activeApp) {
@@ -943,7 +970,7 @@ void drawSystemInfo() {
 }
 
 constexpr int16_t SETTINGS_ROW_Y = 80;
-constexpr int16_t SETTINGS_ROW_STEP = 32;
+constexpr int16_t SETTINGS_ROW_STEP = 28;
 constexpr int16_t SETTINGS_BAR_X = 160;
 constexpr int16_t SETTINGS_BAR_W = 132;
 
@@ -951,11 +978,11 @@ void drawSettingsRow(uint8_t index) {
   if (index >= SETTINGS_ROWS) return;
   const int16_t y = SETTINGS_ROW_Y + index * SETTINGS_ROW_STEP;
   const bool selected = index == settingsSelection;
-  display.fillRect(14, y - 4, 292, SETTINGS_ROW_STEP - 6, COLOR_BLACK);
-  if (selected) display.fillRoundRect(14, y - 4, 292, SETTINGS_ROW_STEP - 6, 3, COLOR_SURFACE_2);
+  display.fillRect(14, y - 4, 292, SETTINGS_ROW_STEP - 4, COLOR_BLACK);
+  if (selected) display.fillRoundRect(14, y - 4, 292, SETTINGS_ROW_STEP - 4, 3, COLOR_SURFACE_2);
   const uint16_t labelColor = selected ? COLOR_TEXT : COLOR_MUTED;
   const EricSettings::Values &v = EricSettings::current();
-  static const char *const LABELS[SETTINGS_ROWS] = {"SCREEN BRIGHTNESS", "KEYBOARD LIGHT", "VOLUME", "DIM SCREEN AFTER", "BATTERY"};
+  static const char *const LABELS[SETTINGS_ROWS] = {"SCREEN BRIGHTNESS", "KEYBOARD LIGHT", "VOLUME", "DIM SCREEN AFTER", "SCREEN COLOUR", "BATTERY"};
   text(labelColor, 1, 22, y, selected && index < SETTINGS_EDITABLE_ROWS ? ">" : " ");
   text(labelColor, 1, 34, y, LABELS[index]);
 
@@ -976,6 +1003,13 @@ void drawSettingsRow(uint8_t index) {
     else if (EricSettings::DimMinutes[level] == 0) strcpy(value, "NEVER");
     else snprintf(value, sizeof(value), "%u MIN", EricSettings::DimMinutes[level]);
   }
+  else if (index == SETTINGS_COLOUR_ROW) {
+    // The name, then the shades in use instead of a bar.
+    text(labelColor, 1, SETTINGS_BAR_X, y, EricSettings::Colours[v.colour].name);
+    const uint16_t shades[4] = {COLOR_TEXT, COLOR_GREEN, COLOR_MUTED, COLOR_ACCENT_DARK};
+    for (uint8_t i = 0; i < 4; ++i) display.fillRect(SETTINGS_BAR_X + i * 34, y + 12, 30, 8, shades[i]);
+    return;
+  }
   else {
     if (!EricBoard::hasBattery()) strcpy(value, "UPDATE CONTROLLER FW");
     else if (batteryPercent < 0) strcpy(value, "NOT REPORTED");
@@ -984,7 +1018,7 @@ void drawSettingsRow(uint8_t index) {
     maxLevel = 100;
   }
   text(labelColor, 1, SETTINGS_BAR_X, y, value);
-  const int16_t barY = y + 14;
+  const int16_t barY = y + 12;
   display.drawRect(SETTINGS_BAR_X, barY, SETTINGS_BAR_W, 8, COLOR_ACCENT_DARK);
   const int16_t fill = static_cast<int16_t>((level * (SETTINGS_BAR_W - 4)) / maxLevel);
   if (fill > 0) display.fillRect(SETTINGS_BAR_X + 2, barY + 2, fill, 4, selected ? COLOR_ACCENT : COLOR_MUTED);
@@ -1082,6 +1116,13 @@ void handleSystemKey(uint8_t key) {
   } else if (settingsSelection == 3) {
     if (left && v.dim) --v.dim;
     else if (right && v.dim + 1 < EricSettings::DimChoices) ++v.dim;
+  } else if (settingsSelection == SETTINGS_COLOUR_ROW) {
+    // Wraps round, and recolours the whole page so the choice can be seen.
+    v.colour = left ? (v.colour + EricSettings::ColourChoices - 1) % EricSettings::ColourChoices
+                    : (v.colour + 1) % EricSettings::ColourChoices;
+    applyScreenColour();
+    drawSettings();
+    return;
   }
   drawSettingsRow(settingsSelection);
 }
@@ -4778,6 +4819,7 @@ void setup() {
   // audio outputs whenever they are set up.
   EricSettings::load();
   settingsReadFromCard = EricStorage::isReady();
+  applyScreenColour();
   EricAudio::begin();
   EricRadio::begin();
   EricGameBoy::begin(&display);
@@ -4792,9 +4834,12 @@ void setup() {
 void loop() {
   if (!settingsReadFromCard && EricStorage::isReady()) {
     settingsReadFromCard = true;
+    const uint8_t colourBefore = EricSettings::current().colour;
     EricSettings::load();
     EricSettings::applyAll();
+    applyScreenColour();
     if (activeApp == AppId::SystemInfo && systemSettingsOpen) drawSettings();
+    else if (activeApp == AppId::Home && EricSettings::current().colour != colourBefore) switchApp(AppId::Home);
   }
   
   
