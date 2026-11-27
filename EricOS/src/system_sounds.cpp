@@ -106,8 +106,13 @@ void service() {
         ++count;
       }
       if (!count) break;
-      out.write(reinterpret_cast<uint8_t *>(frames), count * 2 * sizeof(int16_t));
-      if (count < 64) break;
+      // The output only sends whole 64-frame blocks to the speaker; a part-filled
+      // one waits for more sound. Pad the end with silence so a short click plays
+      // now instead of waiting for the next few clicks.
+      const bool last = count < 64;
+      while (count < 64) { frames[count * 2] = frames[count * 2 + 1] = 0; ++count; }
+      out.write(reinterpret_cast<uint8_t *>(frames), sizeof(frames));
+      if (last) break;
     }
     closeAt = millis() + HoldOpenMs;
     return;
