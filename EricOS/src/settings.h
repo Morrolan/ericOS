@@ -9,7 +9,7 @@
 //   VOLUME=8       audio level for S.O.U.N.D., R.A.D.I.O. and T.R.A.C.K.S., 0..10
 //   DIM=2          minutes without a key press before the screen dims; 0 = never
 //   COLOUR=GREEN   screen colour: GREEN, AMBER, WHITE or CYAN (COLOR= works too)
-//   SCANLINES=OFF  CRT scanlines: OFF, LIGHT or HEAVY
+//   SCANLINES=OFF  CRT scanlines: OFF, FAINT, LIGHT or HEAVY
 //
 // Missing or out-of-range values keep their defaults; the backlight defaults are the
 // levels the keyboard controller already has.
@@ -36,8 +36,8 @@ constexpr Phosphor Colours[] = {
 constexpr uint8_t ColourChoices = sizeof(Colours) / sizeof(Colours[0]);
 // CRT scanlines: how bright every other row is drawn, out of 256 (0 = off).
 // Values::scanlines is an index into these.
-constexpr const char *ScanlineNames[] = {"OFF", "LIGHT", "HEAVY"};
-constexpr uint16_t ScanlineLevels[] = {0, 160, 80};
+constexpr const char *ScanlineNames[] = {"OFF", "FAINT", "LIGHT", "HEAVY"};
+constexpr uint16_t ScanlineLevels[] = {0, 208, 160, 80};
 constexpr uint8_t ScanlineChoices = sizeof(ScanlineLevels) / sizeof(ScanlineLevels[0]);
 
 struct Values {

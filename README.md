@@ -116,8 +116,8 @@ original look), AMBER, WHITE or CYAN. Every colour on screen, the Game Boy palet
 included, is a brightness of the one chosen. LEFT/RIGHT on that row recolours the
 page straight away.
 
-CRT scanlines draw every other screen row darker, like an old tube: OFF, LIGHT or
-HEAVY. They cover every screen and the Game Boy picture; photos in the image viewer
+CRT scanlines draw every other screen row darker, like an old tube: OFF, FAINT,
+LIGHT or HEAVY. They cover every screen and the Game Boy picture; photos in the image viewer
 are shown without them.
 
 A dimmed screen wakes on the next key, and that key does nothing else. The screen
