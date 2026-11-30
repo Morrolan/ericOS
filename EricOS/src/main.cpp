@@ -5,12 +5,15 @@
 #include <WiFi.h>
 #include <hardware/clocks.h>
 #include <Arduino_GFX_Library.h>
+#include "crt_display.h"
+#include "system_sounds.h"
 #include "eric_config.h"
 #include "keyboard.h"
 #include "storage.h"
 #include "file_types.h"
 #include "audio_player.h"
 #include "radio_player.h"
+#include "status_clock.h"
 #include "gameboy.h"
 #include "bmp_viewer.h"
 #include "jpeg_viewer.h"
@@ -19,13 +22,20 @@
 #include "weather_data.h"
 #include "audio_engine.h"
 #include "tracks.h"
+#include "wifi_config.h"
+#include "board.h"
+#include "settings.h"
+#include "diagnostics.h"
 
 
 
 
-enum class AppId : uint8_t { Home, Shell, SystemInfo, Scratchpad, Explorer, ImageViewer, AudioPlayer, Radio, GameBoy, Network, Calculator, Weather, Tracks }; 
+enum class AppId : uint8_t { Home, Shell, SystemInfo, Scratchpad, Explorer, ImageViewer, AudioPlayer, Radio, GameBoy, Network, Calculator, Weather, Tracks, Web }; 
 
-enum class HomeTile : uint8_t { Shell = 0, Explorer = 1, AudioPlayer = 2, Radio = 3, Scratchpad = 4, GameBoy = 5, System = 6, Network = 7, Calculator = 8, Weather = 9, Tracks = 10 };
+// Short names for the diagnostics logs, in AppId order.
+const char *const APP_LOG_NAMES[] = {"HOME", "SHELL", "SYSTEM", "MEMO", "FILES", "IMAGE", "SOUND", "RADIO", "GAME", "WIFI", "ADD", "STORM", "TRACKS", "WEB"};
+
+enum class HomeTile : uint8_t { Shell = 0, Explorer = 1, AudioPlayer = 2, Radio = 3, Scratchpad = 4, GameBoy = 5, System = 6, Network = 7, Calculator = 8, Weather = 9, Tracks = 10, Web = 11 };
 
 
 
@@ -91,18 +101,6 @@ struct CalcConversionFamily { const CalcUnit *units; uint8_t count; };
 
 
 
-void openBlueExchangeWorkspace();
-void drawBlueExchangeStatus();
-void drawBlueControls();
-void drawBlueControlRow(uint8_t index);
-void drawBlueControlSelection(uint8_t previous);
-void drawBlueNotice();
-void drawBlueTransferMenu();
-void drawBlueTransferRow(uint8_t index);
-void drawBlueTransferSelection(uint8_t previous);
-void drawBluePairing();
-void drawBlueExchangeWorkspace();
-void handleBlueExchangeKey(uint8_t key);
 
 bool isBmpFile(const char *name);
 bool isJpegFile(const char *name);
@@ -125,7 +123,6 @@ bool evaluateCalculator(float x, float &value);
 
 uint8_t homeCarouselIndex(HomeTile tile);
 
-void oldRadioWorkspace();
 
 void openNetworkWorkspace();
 void drawNetworkWorkspace();
@@ -136,6 +133,7 @@ void serviceWeather();
 void drawBrowserWorkspace();
 void handleBrowserKey(uint8_t key);
 void serviceBrowser();
+void stopBrowserFetch();
 void drawNetworkPasswordInput();
 void drawNetworkRow(uint8_t index);
 void drawNetworkSelection(uint8_t previous);
@@ -143,9 +141,11 @@ void handleNetworkKey(uint8_t key);
 void scanNearbyNetworks();
 void startSelectedNetwork();
 void serviceNetworkConnection();
+bool startAutoJoin(uint8_t from);
 void drawNetworkTransfer();
 void openRadioWorkspace();
 void drawRadioWorkspace();
+void drawRadioNowPlaying();
 void drawRadioRow(uint8_t index);
 void drawRadioSelection(uint8_t previous);
 void handleRadioKey(uint8_t key);
@@ -165,6 +165,17 @@ void ditherGradientRect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t dar
 void drawTopBar(const char *title, const char *subtitle);
 void drawWirelessStatusIcon();
 void serviceWirelessStatusIcon();
+void drawStorageStatusIcon();
+void serviceStorageStatus();
+void drawBatteryStatusIcon();
+void serviceBatteryStatus();
+void servicePower(bool emulating);
+void drawSettings();
+void drawSettingsRow(uint8_t index);
+void drawSettingsStatus();
+void handleSystemKey(uint8_t key);
+void drawClockStatus();
+void serviceClockStatus();
 void drawFooter(const char *value);
 void drawBootScreen();
 void drawHomeTile(HomeTile tile, int16_t x, int16_t y, int16_t w, int16_t h, const char *icon, const char *name, const char *detail, const char *detailLine2, bool focused);
@@ -245,7 +256,7 @@ Arduino_RPiPicoSPI lcdBus(LCD_DC, LCD_CS, LCD_SCK, LCD_MOSI, LCD_MISO, spi1);
 
 
 
-Arduino_ILI9488_18bit display(&lcdBus, LCD_RST, 0, false);
+CrtDisplay display(&lcdBus, LCD_RST, 0, false);
 
 
 
@@ -255,14 +266,45 @@ Arduino_ILI9488_18bit display(&lcdBus, LCD_RST, 0, false);
 
 constexpr uint16_t COLOR_BLACK = 0x0000;
 constexpr uint16_t COLOR_BG = COLOR_BLACK;
-constexpr uint16_t COLOR_SURFACE = 0x0080;
-constexpr uint16_t COLOR_SURFACE_2 = 0x0180;
-constexpr uint16_t COLOR_TEXT = 0x07E0;
-constexpr uint16_t COLOR_MUTED = 0x03E0;
-constexpr uint16_t COLOR_ACCENT = 0x07E0;
-constexpr uint16_t COLOR_ACCENT_DARK = 0x01E0;
-constexpr uint16_t COLOR_GREEN = 0x05E0;
-constexpr uint16_t COLOR_HIGHLIGHT = 0x07E0;
+// Set from the screen colour setting by applyScreenColour(); these start as green.
+uint16_t COLOR_SURFACE = 0x0080;
+uint16_t COLOR_SURFACE_2 = 0x0180;
+uint16_t COLOR_TEXT = 0x07E0;
+uint16_t COLOR_MUTED = 0x03E0;
+uint16_t COLOR_ACCENT = 0x07E0;
+uint16_t COLOR_ACCENT_DARK = 0x01E0;
+uint16_t COLOR_GREEN = 0x05E0;
+uint16_t COLOR_HIGHLIGHT = 0x07E0;
+uint16_t COLOR_GLOW = 0x0140;   // added under the rolling scanline
+
+// One brightness of a phosphor as RGB565. The level is out of 63, the green
+// channel's range, so the green phosphor gives back exactly the values above.
+uint16_t phosphorShade(const EricSettings::Phosphor &p, uint8_t level) {
+  constexpr uint32_t Scale = 255UL * 63UL;
+  const uint32_t r = (p.r * 31UL * level + Scale / 2) / Scale;
+  const uint32_t g = (p.g * 63UL * level + Scale / 2) / Scale;
+  const uint32_t b = (p.b * 31UL * level + Scale / 2) / Scale;
+  return static_cast<uint16_t>((r << 11) | (g << 5) | b);
+}
+
+// Recolour the palette and set the scanlines from the settings. Screens drawn
+// after this use them.
+void applyScreenColour() {
+  const EricSettings::Phosphor &p = EricSettings::Colours[EricSettings::current().colour];
+  COLOR_SURFACE = phosphorShade(p, 4);
+  COLOR_SURFACE_2 = phosphorShade(p, 12);
+  COLOR_TEXT = phosphorShade(p, 63);
+  COLOR_MUTED = phosphorShade(p, 31);
+  COLOR_ACCENT = phosphorShade(p, 63);
+  COLOR_ACCENT_DARK = phosphorShade(p, 15);
+  COLOR_GREEN = phosphorShade(p, 47);
+  COLOR_HIGHLIGHT = phosphorShade(p, 63);
+  COLOR_GLOW = phosphorShade(p, 10);
+  EricGameBoy::setShades(COLOR_BLACK, COLOR_SURFACE_2, COLOR_MUTED, COLOR_TEXT);
+  const uint16_t scanlines = EricSettings::ScanlineLevels[EricSettings::current().scanlines];
+  display.setScanlineLevel(scanlines);
+  EricGameBoy::setScanlines(scanlines);
+}
 
 constexpr uint8_t MAX_COMMAND = 39;
 constexpr uint8_t HISTORY_LINES = 10;
@@ -366,7 +408,10 @@ SoundMode soundMode = SoundMode::FolderSelect;
 
 
 uint8_t radioSelection = 0;
+uint8_t radioScroll = 0;      // first station shown in the list
+constexpr uint8_t RADIO_VISIBLE_ROWS = 5;
 EricRadio::State lastRadioState = EricRadio::State::Idle;
+unsigned int lastRadioTitleVersion = 0;
 
 
 
@@ -391,9 +436,48 @@ uint32_t networkConnectStartedAt = 0;
 bool networkJoinPending = false;
 char networkStatus[40] = "PRESS ENTER TO SCAN";
 
+// Index into EricWifiConfig of the saved network being tried automatically, or -1
+// for a join the user started. A typed password is saved once its join succeeds.
+int8_t autoJoinIndex = -1;
+// Whether WIFI.CFG has been read from a mounted card. A card that mounts after
+// boot is picked up in loop().
+bool savedNetworksRead = false;
+char networkJoinSsid[NETWORK_NAME_LEN + 1] = "";
+
 
 int8_t lastWirelessIconState = -1;
 uint32_t lastWirelessIconCheckAt = 0;
+
+// Battery gauge from the keyboard controller; -1 until it first answers.
+int8_t batteryPercent = -1;
+bool batteryCharging = false;
+// Low-battery warning: shown once at 10% or less while not charging, then again
+// only after charging or climbing back to 15% (the gauge wobbles by a point or two).
+bool lowBatteryWarned = false;
+uint32_t footerBannerUntil = 0;   // millis() when the footer banner gives way again
+char footerText[64] = "";         // what the current screen last put in the footer
+AppId footerApp = AppId::Home;    // the app that drew it; T.R.A.C.K.S. has no footer
+// Idle dimming.
+uint32_t lastKeyActivityAt = 0;
+bool screenDimmed = false;
+uint32_t lastBatteryCheckAt = 0;
+bool batteryChecked = false;
+
+// S.Y.S.T.E.M. shows its info page, or with ENTER the settings page.
+bool systemSettingsOpen = false;
+uint8_t settingsSelection = 0;
+uint8_t settingsScroll = 0;   // first row on screen
+// brightness, keyboard light, volume, screen dim, colour, scanlines, rolling
+// scanline, boot sound, key clicks, battery
+constexpr uint8_t SETTINGS_ROWS = 10;
+constexpr uint8_t SETTINGS_EDITABLE_ROWS = 9;
+constexpr uint8_t SETTINGS_COLOUR_ROW = 4;
+constexpr uint8_t SETTINGS_SCANLINE_ROW = 5;
+constexpr uint8_t SETTINGS_ROLLING_ROW = 6;
+constexpr uint8_t SETTINGS_BOOT_SOUND_ROW = 7;
+constexpr uint8_t SETTINGS_KEY_CLICK_ROW = 8;
+constexpr uint8_t SETTINGS_BATTERY_ROW = 9;
+constexpr uint8_t SETTINGS_VISIBLE_ROWS = 5;   // the page scrolls past this
 
 
 
@@ -451,8 +535,13 @@ char gameFolder[GAME_PATH_LEN] = "/";
 char gameEntries[GAME_BROWSER_ITEMS][EXPLORER_NAME_LEN + 1] = {};
 char gameEntryPaths[GAME_BROWSER_ITEMS][GAME_PATH_LEN] = {};
 bool gameEntryIsDirectory[GAME_BROWSER_ITEMS] = {};
-uint8_t gameEntryCount = 0;
-uint8_t gameSelection = 0;
+// The arrays hold one screenful of the folder (GAME_BROWSER_ITEMS rows) starting at
+// entry gameScroll; scrolling past either end reads the folder again for the next
+// window, so a folder of any size fits in the same memory.
+uint8_t gameEntryCount = 0;     // rows loaded into the arrays
+uint16_t gameEntryTotal = 0;    // folders and ROMs in the whole folder
+uint16_t gameScroll = 0;        // folder index of the first loaded row
+uint16_t gameSelection = 0;     // folder index of the selected row
 GameMode gameMode = GameMode::Browser;
 GameMenuItem gameMenuItem = GameMenuItem::Resume;
 char gameNotice[48] = "";
@@ -460,8 +549,8 @@ char gameNotice[48] = "";
 void openGameWorkspace();
 void refreshGameFolder();
 void drawGameBrowser();
-void drawGameBrowserRow(uint8_t index);
-void drawGameBrowserSelection(uint8_t previous);
+void drawGameBrowserRow(uint16_t index);
+void drawGameBrowserSelection(uint16_t previous);
 void drawGameMenu();
 void drawGameNotice(const char *message);
 void handleGameKey(uint8_t key);
@@ -601,10 +690,15 @@ void drawBootScreen() {
   
   text(COLOR_TEXT, 1, 82, 174, "E.R.I.C by DeLaCruz Systems");
   
-  text(COLOR_MUTED, 1, 142, 190, "v1.0.0");
+  text(COLOR_MUTED, 1, 148, 190, "v1.7");
   text(COLOR_MUTED, 1, 112, 232, "INITIALIZING...");
   
-  delay(5000);
+  // The start-up chirp plays during the pause.
+  EricSounds::boot();
+  for (const uint32_t until = millis() + 5000; static_cast<int32_t>(millis() - until) < 0;) {
+    EricSounds::service();
+    delay(2);
+  }
 }
 
 
@@ -641,7 +735,143 @@ void serviceWirelessStatusIcon() {
   drawWirelessStatusIcon();
 }
 
+// SD card silhouette left of the Wi-Fi bars: filled when a card is mounted,
+// dim outline when the slot is empty or the card failed to mount.
+void drawStorageStatusIcon() {
+  constexpr int16_t X = 272;
+  constexpr int16_t Y = 6;
+  constexpr int16_t W = 9;
+  constexpr int16_t H = 12;
+  constexpr int16_t NOTCH = 3;
+  constexpr int16_t RIGHT = X + W - 1;
+  constexpr int16_t BOTTOM = Y + H - 1;
+  display.fillRect(X - 1, 2, W + 2, 18, COLOR_BLACK);
+  if (sdReady) {
+    display.fillRect(X, Y, W - NOTCH, H, COLOR_ACCENT);
+    display.fillRect(RIGHT - NOTCH + 1, Y + NOTCH, NOTCH, H - NOTCH, COLOR_ACCENT);
+    display.fillTriangle(RIGHT - NOTCH, Y, RIGHT, Y + NOTCH, RIGHT - NOTCH, Y + NOTCH, COLOR_ACCENT);
+    for (uint8_t i = 0; i < 3; ++i) display.drawFastVLine(X + 2 + i * 2, Y + 2, 3, COLOR_BLACK);
+  } else {
+    display.drawFastHLine(X, Y, W - NOTCH, COLOR_ACCENT_DARK);
+    display.drawLine(RIGHT - NOTCH, Y, RIGHT, Y + NOTCH, COLOR_ACCENT_DARK);
+    display.drawFastVLine(RIGHT, Y + NOTCH, H - NOTCH, COLOR_ACCENT_DARK);
+    display.drawFastHLine(X, BOTTOM, W, COLOR_ACCENT_DARK);
+    display.drawFastVLine(X, Y, H, COLOR_ACCENT_DARK);
+  }
+}
 
+void serviceStorageStatus() {
+  if (!EricStorage::serviceCardDetect()) return;
+  sdReady = EricStorage::isReady();
+  drawStorageStatusIcon();
+  // The scratchpad note is read at boot; with no card then, nothing was loaded.
+  // Load it now, unless something has already been typed that it would replace.
+  if (sdReady && !noteDirty && noteLength == 0) {
+    loadNote();
+    if (activeApp == AppId::Scratchpad) drawScratchpad();
+  }
+  // A listing from the old card (or "NO SD CARD") is stale now; start again at the root.
+  if (activeApp == AppId::Explorer && explorerMode == ExplorerMode::Browse) {
+    strncpy(explorerPath, "/", sizeof(explorerPath));
+    explorerOffset = 0;
+    refreshExplorer();
+    drawExplorer();
+  }
+}
+
+
+
+// Battery outline with a charge bar, left of the status icons. Hidden until the
+// keyboard controller reports a level; a lightning bolt to its left marks charging.
+void drawBatteryStatusIcon() {
+  constexpr int16_t X = 246;
+  constexpr int16_t Y = 7;
+  constexpr int16_t W = 16;
+  constexpr int16_t H = 9;
+  display.fillRect(X - 11, 2, W + 14, 18, COLOR_BLACK);
+  if (batteryPercent < 0) return;
+  display.drawRect(X, Y, W, H, COLOR_ACCENT);
+  display.fillRect(X + W, Y + 2, 2, H - 4, COLOR_ACCENT);
+  const int16_t inner = W - 4;
+  int16_t fill = static_cast<int16_t>((batteryPercent * inner + 50) / 100);
+  if (batteryPercent > 0 && fill == 0) fill = 1;
+  display.fillRect(X + 2, Y + 2, fill, H - 4, batteryPercent <= 15 ? COLOR_ACCENT_DARK : COLOR_ACCENT);
+  if (batteryCharging) {
+    // Two overlapping triangles make the bolt: 7 x 13 pixels, centred on the battery.
+    display.fillTriangle(X - 4, Y - 2, X - 9, Y + 5, X - 5, Y + 5, COLOR_TEXT);
+    display.fillTriangle(X - 7, Y + 3, X - 3, Y + 3, X - 8, Y + 10, COLOR_TEXT);
+  }
+}
+
+// Dims the screen after the chosen idle time (never while a game is running, where
+// the player may just be watching) and puts the footer back after a banner.
+void servicePower(bool emulating) {
+  const uint32_t now = millis();
+  if (footerBannerUntil != 0 && static_cast<int32_t>(now - footerBannerUntil) >= 0) {
+    footerBannerUntil = 0;
+    if (!emulating && footerApp == activeApp) drawFooter(footerText);
+  }
+  const uint32_t delayMs = EricSettings::dimDelayMs();
+  if (screenDimmed || emulating || delayMs == 0 || !EricSettings::canDim()) {
+    if (emulating) lastKeyActivityAt = now;
+    return;
+  }
+  if (now - lastKeyActivityAt >= delayMs) {
+    screenDimmed = true;
+    display.hideRollingBand();
+    EricSettings::setDimmed(true);
+  }
+}
+
+void serviceBatteryStatus() {
+  // Every 5 s: quick enough that the charging bolt follows the cable being plugged
+  // in or out, and one register read still leaves the shared I2C bus free for keys.
+  if (batteryChecked && millis() - lastBatteryCheckAt < 5000UL) return;
+  batteryChecked = true;
+  lastBatteryCheckAt = millis();
+  uint8_t percent = 0;
+  bool charging = false;
+  if (!EricBoard::readBattery(percent, charging)) return;
+  if (static_cast<int8_t>(percent) == batteryPercent && charging == batteryCharging) return;
+  batteryPercent = static_cast<int8_t>(percent);
+  batteryCharging = charging;
+  drawBatteryStatusIcon();
+  if (activeApp == AppId::SystemInfo && systemSettingsOpen) drawSettingsRow(SETTINGS_BATTERY_ROW);
+  if (charging || percent >= 15) {
+    lowBatteryWarned = false;
+  } else if (percent <= 10 && !lowBatteryWarned && footerApp == activeApp) {
+    // Only over a footer this app drew, so it can be put back; otherwise wait
+    // for a screen that has one.
+    lowBatteryWarned = true;
+    if (screenDimmed) { screenDimmed = false; EricSettings::setDimmed(false); }
+    char banner[48];
+    snprintf(banner, sizeof(banner), "LOW BATTERY %u%% - CONNECT USB-C TO CHARGE", percent);
+    display.fillRect(0, 287, SCREEN_W, 33, COLOR_BLACK);
+    display.fillRoundRect(SAFE_LEFT, 292, SAFE_WIDTH, 22, 4, COLOR_ACCENT_DARK);
+    text(COLOR_TEXT, 1, SAFE_LEFT + 6, 299, banner);
+    footerBannerUntil = millis() + 8000UL;
+    if (footerBannerUntil == 0) footerBannerUntil = 1;
+  }
+}
+
+// Clock left of the status icons, right-aligned to x=232 so it clears the longest
+// header subtitle; blank until NTP has set the time.
+int32_t clockMinuteShown = -1;
+uint32_t lastClockCheckAt = 0;
+
+void drawClockStatus() {
+  char value[8];
+  clockMinuteShown = EricClock::format(value, sizeof(value));
+  display.fillRect(196, 6, 37, 10, COLOR_BLACK);
+  if (value[0] != '\0') text(COLOR_MUTED, 1, 196, 8, value);
+}
+
+void serviceClockStatus() {
+  if (millis() - lastClockCheckAt < 1000UL) return;
+  lastClockCheckAt = millis();
+  char value[8];
+  if (EricClock::format(value, sizeof(value)) != clockMinuteShown) drawClockStatus();
+}
 
 void drawTopBar(const char *title, const char *subtitle) {
   display.fillRect(0, 0, SCREEN_W, 52, COLOR_BLACK);
@@ -653,9 +883,18 @@ void drawTopBar(const char *title, const char *subtitle) {
     text(COLOR_MUTED, 1, HEADER_SUBTITLE_X, HEADER_SUBTITLE_Y, subtitle);
   }
   drawWirelessStatusIcon();
+  drawStorageStatusIcon();
+  drawBatteryStatusIcon();
+  drawClockStatus();
 }
 
 void drawFooter(const char *value) {
+  if (value != footerText) {
+    strncpy(footerText, value, sizeof(footerText) - 1);
+    footerText[sizeof(footerText) - 1] = '\0';
+  }
+  footerApp = activeApp;
+  footerBannerUntil = 0;   // a screen drawing its own footer replaces the banner
   display.fillRect(0, 286, SCREEN_W, 34, COLOR_BLACK);
   display.drawFastHLine(SAFE_LEFT, 286, SAFE_WIDTH, COLOR_ACCENT_DARK);
   text(COLOR_MUTED, 1, SAFE_LEFT + 4, 300, value);
@@ -708,11 +947,11 @@ void drawHomeTile(HomeTile tile, int16_t x, int16_t y, int16_t w, int16_t h, con
 
 
 
-constexpr uint8_t HOME_TILE_COUNT = 11;
+constexpr uint8_t HOME_TILE_COUNT = 12;
 static const HomeTile HOME_CAROUSEL_ORDER[HOME_TILE_COUNT] = {
   HomeTile::Network, HomeTile::Radio, HomeTile::AudioPlayer, HomeTile::GameBoy,
   HomeTile::Calculator, HomeTile::Scratchpad, HomeTile::Explorer,
-  HomeTile::System, HomeTile::Shell, HomeTile::Weather, HomeTile::Tracks
+  HomeTile::System, HomeTile::Shell, HomeTile::Weather, HomeTile::Tracks, HomeTile::Web
 };
 
 uint8_t homeCarouselIndex(HomeTile tile) {
@@ -749,9 +988,9 @@ constexpr int16_t HOME_TILE_Y = HOME_CAPTION_Y + HOME_CAPTION_H + HOME_CAPTION_G
 
 void drawHomeSelection() {
   static const char *icons[] = {">_", "[]", ">))", "()", "*", "GB", "i", "~", "f(x)", "ST", "TR", "</>"};
-  static const char *names[] = {"S.H.E.L.L.", "F.I.L.E.S.", "S.O.U.N.D.", "R.A.D.I.O.", "M.E.M.O.", "G.A.M.E.", "S.Y.S.T.E.M.", "W.I.F.I.", "A.D.D.", "S.T.O.R.M.", "T.R.A.C.K.S"};
-  static const char *details[] = {"Somehow Handling Every", "Folder Inspection & Location", "System Operated Universal", "Really Awesome Digital", "Mistakes Eventually", "Generating Absolutely Minimal", "Super Young System That", "Wacky Internet", "Arithmetic Decoder", "Standard Temperature &", "Tones Rhythms And"};
-  static const char *detailLines2[] = {"Line Literally", "Execution Scanner", "Noise Dispenser", "Internet Output", "Manifest Otherwise", "Emulation", "Electronically Manages", "Frequencing Invention", "Device", "Overcast Radar Module", "Classic Keys Synth"};
+  static const char *names[] = {"S.H.E.L.L.", "F.I.L.E.S.", "S.O.U.N.D.", "R.A.D.I.O.", "M.E.M.O.", "G.A.M.E.", "S.Y.S.T.E.M.", "W.I.F.I.", "A.D.D.", "S.T.O.R.M.", "T.R.A.C.K.S", "W.E.B."};
+  static const char *details[] = {"Somehow Handling Every", "Folder Inspection & Location", "System Operated Universal", "Really Awesome Digital", "Mistakes Eventually", "Generating Absolutely Minimal", "Super Young System That", "Wacky Internet", "Arithmetic Decoder", "Standard Temperature &", "Tones Rhythms And", "Wonderfully Elementary"};
+  static const char *detailLines2[] = {"Line Literally", "Execution Scanner", "Noise Dispenser", "Internet Output", "Manifest Otherwise", "Emulation", "Electronically Manages", "Frequencing Invention", "Device", "Overcast Radar Module", "Classic Keys Synth", "Browser"};
   const uint8_t carouselCurrent = homeCarouselIndex(selectedTile);
   const uint8_t carouselBefore = (carouselCurrent + HOME_TILE_COUNT - 1) % HOME_TILE_COUNT;
   const uint8_t carouselAfter = (carouselCurrent + 1) % HOME_TILE_COUNT;
@@ -808,7 +1047,13 @@ void drawSystemInfo() {
   drawTopBar("S.Y.S.T.E.M.", "");
   drawRoundedPanel(12, 66, 296, 43, COLOR_SURFACE, COLOR_GREEN);
   text(COLOR_GREEN, 1, 25, 78, "SYSTEM READY");
-  text(COLOR_TEXT, 1, 25, 94, "Pico 2 W / display + keyboard online");
+  char diag[52];
+  snprintf(diag, sizeof(diag), "LAST RESET: %s%s", EricDiagnostics::resetReasonName(), EricDiagnostics::watchdogEnabled() ? "  WDT" : "");
+  text(COLOR_MUTED, 1, 120, 78, diag);
+  char uptime[16];
+  EricDiagnostics::formatUptime(EricDiagnostics::uptimeSeconds(), uptime, sizeof(uptime));
+  snprintf(diag, sizeof(diag), "UP %s  HEAP %dK  MIN %dK", uptime, EricDiagnostics::freeHeap() / 1024, EricDiagnostics::minFreeHeap() / 1024);
+  text(COLOR_TEXT, 1, 25, 94, diag);
 
   
   
@@ -818,7 +1063,7 @@ void drawSystemInfo() {
 
   text(COLOR_TEXT, 1, 20, 144, "CORE HARDWARE:  E.R.I.C.");
   text(COLOR_MUTED, 1, 20, 155, "[ Embedded RP2350 Interactive Computer ]");
-  text(COLOR_TEXT, 1, 20, 166, "OPERATING SYS:  S.Y.S.T.E.M. v1.0.0");
+  text(COLOR_TEXT, 1, 20, 166, "OPERATING SYS:  S.Y.S.T.E.M. v1.7");
   text(COLOR_MUTED, 1, 20, 177, "[ Super Young System That Electronically Manages ]");
   text(COLOR_TEXT, 1, 20, 188, "COMMAND SHELL:  S.H.E.L.L.");
   text(COLOR_MUTED, 1, 20, 199, "[ Somehow Handling Every Line Literally ]");
@@ -830,7 +1075,210 @@ void drawSystemInfo() {
   text(COLOR_TEXT, 1, 20, 265, "SCRATCHPAD:     M.E.M.O.");
   text(COLOR_MUTED, 1, 20, 276, "[ Mistakes Eventually Manifest Otherwise ]");
   display.drawFastHLine(SAFE_LEFT, 284, SAFE_WIDTH, COLOR_ACCENT_DARK);
-  drawFooter("BACK RETURN   ESC MENU");
+  drawFooter("ENTER SETTINGS  BACK RETURN  ESC MENU");
+}
+
+constexpr int16_t SETTINGS_ROW_Y = 80;
+constexpr int16_t SETTINGS_ROW_STEP = 32;
+constexpr int16_t SETTINGS_BAR_X = 160;
+constexpr int16_t SETTINGS_BAR_W = 132;
+
+void drawSettingsRow(uint8_t index) {
+  if (index >= SETTINGS_ROWS || index < settingsScroll || index >= settingsScroll + SETTINGS_VISIBLE_ROWS) return;
+  const int16_t y = SETTINGS_ROW_Y + (index - settingsScroll) * SETTINGS_ROW_STEP;
+  const bool selected = index == settingsSelection;
+  display.fillRect(14, y - 4, 292, SETTINGS_ROW_STEP - 4, COLOR_BLACK);
+  if (selected) display.fillRoundRect(14, y - 4, 292, SETTINGS_ROW_STEP - 4, 3, COLOR_SURFACE_2);
+  const uint16_t labelColor = selected ? COLOR_TEXT : COLOR_MUTED;
+  const EricSettings::Values &v = EricSettings::current();
+  static const char *const LABELS[SETTINGS_ROWS] = {"SCREEN BRIGHTNESS", "KEYBOARD LIGHT", "VOLUME", "DIM SCREEN AFTER", "SCREEN COLOUR", "CRT SCANLINES", "ROLLING SCANLINE", "BOOT SOUND", "KEY CLICKS", "BATTERY"};
+  text(labelColor, 1, 22, y, selected && index < SETTINGS_EDITABLE_ROWS ? ">" : " ");
+  text(labelColor, 1, 34, y, LABELS[index]);
+  // Arrows at the right edge when there are more rows above or below.
+  if (index == settingsScroll && settingsScroll > 0) text(COLOR_MUTED, 1, 298, y, "^");
+  if (index == settingsScroll + SETTINGS_VISIBLE_ROWS - 1 && index + 1 < SETTINGS_ROWS) text(COLOR_MUTED, 1, 298, y + 12, "v");
+
+  char value[24];
+  uint8_t level = 0;
+  uint8_t maxLevel = 1;
+  if (index == 0) { level = v.brightness; maxLevel = EricSettings::BrightnessMax; snprintf(value, sizeof(value), "%u/%u", level, maxLevel); }
+  else if (index == 1) {
+    maxLevel = EricSettings::KeylightMax;
+    if (!EricBoard::hasKeyboardLight()) strcpy(value, "UPDATE CONTROLLER FW");
+    else { level = v.keylight; if (level) snprintf(value, sizeof(value), "%u/%u", level, maxLevel); else strcpy(value, "OFF"); }
+  }
+  else if (index == 2) { level = v.volume; maxLevel = EricSettings::VolumeMax; if (level) snprintf(value, sizeof(value), "%u/%u", level, maxLevel); else strcpy(value, "MUTE"); }
+  else if (index == 3) {
+    level = v.dim;
+    maxLevel = EricSettings::DimChoices - 1;
+    if (!EricSettings::canDim()) strcpy(value, "UPDATE CONTROLLER FW");
+    else if (EricSettings::DimMinutes[level] == 0) strcpy(value, "NEVER");
+    else snprintf(value, sizeof(value), "%u MIN", EricSettings::DimMinutes[level]);
+  }
+  else if (index == SETTINGS_COLOUR_ROW) {
+    // The name, then the shades in use instead of a bar.
+    text(labelColor, 1, SETTINGS_BAR_X, y, EricSettings::Colours[v.colour].name);
+    const uint16_t shades[4] = {COLOR_TEXT, COLOR_GREEN, COLOR_MUTED, COLOR_ACCENT_DARK};
+    for (uint8_t i = 0; i < 4; ++i) display.fillRect(SETTINGS_BAR_X + i * 34, y + 12, 30, 8, shades[i]);
+    return;
+  }
+  else if (index == SETTINGS_SCANLINE_ROW) {
+    level = v.scanlines;
+    maxLevel = EricSettings::ScanlineChoices - 1;
+    strcpy(value, EricSettings::ScanlineNames[level]);
+  }
+  else if (index == SETTINGS_ROLLING_ROW) {
+    level = v.rollScan;
+    if (!display.canReadBack()) { level = 0; strcpy(value, "DISPLAY CAN'T READ"); }
+    else strcpy(value, level ? "ON" : "OFF");
+  }
+  else if (index == SETTINGS_BOOT_SOUND_ROW || index == SETTINGS_KEY_CLICK_ROW) {
+    level = index == SETTINGS_BOOT_SOUND_ROW ? v.bootSound : v.keyClick;
+    strcpy(value, level ? "ON" : "OFF");
+  }
+  else {
+    if (!EricBoard::hasBattery()) strcpy(value, "UPDATE CONTROLLER FW");
+    else if (batteryPercent < 0) strcpy(value, "NOT REPORTED");
+    else snprintf(value, sizeof(value), "%d%%%s", batteryPercent, batteryCharging ? " CHARGING" : "");
+    level = batteryPercent < 0 ? 0 : static_cast<uint8_t>(batteryPercent);
+    maxLevel = 100;
+  }
+  text(labelColor, 1, SETTINGS_BAR_X, y, value);
+  const int16_t barY = y + 12;
+  display.drawRect(SETTINGS_BAR_X, barY, SETTINGS_BAR_W, 8, COLOR_ACCENT_DARK);
+  const int16_t fill = static_cast<int16_t>((level * (SETTINGS_BAR_W - 4)) / maxLevel);
+  if (fill > 0) display.fillRect(SETTINGS_BAR_X + 2, barY + 2, fill, 4, selected ? COLOR_ACCENT : COLOR_MUTED);
+}
+
+// One line under the rows: what the keyboard controller reported after the last
+// backlight change, so a setting that does not take can be told apart from one
+// the controller refused.
+void drawSettingsStatus() {
+  const int16_t y = SETTINGS_ROW_Y + SETTINGS_VISIBLE_ROWS * SETTINGS_ROW_STEP + 16;
+  display.fillRect(14, y - 2, 292, 12, COLOR_BLACK);
+  const int reply = EricSettings::lastControllerReply();
+  if (reply == -2) return;
+  char line[48];
+  if (reply < 0) snprintf(line, sizeof(line), "KEYBOARD CONTROLLER DID NOT ANSWER");
+  else if (EricBoard::canReadBacklight()) snprintf(line, sizeof(line), "CONTROLLER REPORTS PWM %d", reply);
+  else snprintf(line, sizeof(line), "SENT PWM %d (FIRMWARE CAN'T CONFIRM)", reply);
+  text(reply < 0 ? COLOR_TEXT : COLOR_MUTED, 1, 22, y, line);
+}
+
+// Which keyboard-controller firmware was detected at boot, since it decides which
+// settings work.
+void drawControllerFirmware() {
+  char line[52];
+  const EricBoard::Firmware fw = EricBoard::firmware();
+  // Old or silent controllers keep working (keys, screen brightness, volume); the
+  // keyboard light and battery need the newer controller firmware, so ask for it.
+  const bool needsUpdate = fw != EricBoard::Firmware::Newer;
+  if (fw == EricBoard::Firmware::NoAnswer) strcpy(line, "CONTROLLER NOT ANSWERING - UPDATE FIRMWARE");
+  else if (fw == EricBoard::Firmware::Original) strcpy(line, "PLEASE UPDATE PICOCALC CONTROLLER FIRMWARE");
+  else if (EricBoard::firmwareVersion()) snprintf(line, sizeof(line), "CONTROLLER FIRMWARE: V%u.%u",
+                                                  EricBoard::firmwareVersion() >> 4, EricBoard::firmwareVersion() & 0x0F);
+  else strcpy(line, "CONTROLLER FIRMWARE: 2025 UPDATE");
+  const int16_t y = SETTINGS_ROW_Y + SETTINGS_VISIBLE_ROWS * SETTINGS_ROW_STEP + 30;
+  display.fillRect(14, y - 2, 292, 12, COLOR_BLACK);
+  text(needsUpdate ? COLOR_TEXT : COLOR_MUTED, 1, 22, y, line);
+}
+
+void drawSettings() {
+  display.fillScreen(COLOR_BG);
+  drawTopBar("S.Y.S.T.E.M.", "SETTINGS");
+  for (uint8_t i = 0; i < SETTINGS_ROWS; ++i) drawSettingsRow(i);
+  drawSettingsStatus();
+  drawControllerFirmware();
+  text(COLOR_MUTED, 1, 22, SETTINGS_ROW_Y + SETTINGS_VISIBLE_ROWS * SETTINGS_ROW_STEP + 2,
+       sdReady ? "SAVED TO /ERIC/SETTINGS.CFG ON BACK" : "NO SD CARD - CHANGES LAST UNTIL POWER OFF");
+  drawFooter("UP/DOWN CHOOSE  LEFT/RIGHT ADJUST  BACK SAVE");
+}
+
+void handleSystemKey(uint8_t key) {
+  if (!systemSettingsOpen) {
+    if (key == KEY_ENTER || key == 0x0D || key == KEY_JOY_CENTER) {
+      systemSettingsOpen = true;
+      settingsSelection = 0;
+      settingsScroll = 0;
+      drawSettings();
+    } else if (key == KEY_BACK) {
+      goBack();
+    }
+    return;
+  }
+  if (key == KEY_BACK) {
+    EricSettings::save();
+    systemSettingsOpen = false;
+    drawSystemInfo();
+    return;
+  }
+  if (key == KEY_UP || key == KEY_JOY_UP || key == KEY_DOWN || key == KEY_JOY_DOWN) {
+    const uint8_t previous = settingsSelection;
+    const bool up = key == KEY_UP || key == KEY_JOY_UP;
+    if (up && settingsSelection) --settingsSelection;
+    else if (!up && settingsSelection + 1 < SETTINGS_EDITABLE_ROWS) ++settingsSelection;
+    if (previous == settingsSelection) return;
+    // Keep the selection on screen, and show the battery row under the last setting.
+    const uint8_t previousScroll = settingsScroll;
+    if (settingsSelection < settingsScroll) settingsScroll = settingsSelection;
+    if (settingsSelection >= settingsScroll + SETTINGS_VISIBLE_ROWS) settingsScroll = settingsSelection - SETTINGS_VISIBLE_ROWS + 1;
+    if (settingsSelection + 1 == SETTINGS_EDITABLE_ROWS) settingsScroll = SETTINGS_ROWS - SETTINGS_VISIBLE_ROWS;
+    if (settingsScroll != previousScroll) {
+      for (uint8_t i = 0; i < SETTINGS_ROWS; ++i) drawSettingsRow(i);
+    } else {
+      drawSettingsRow(previous);
+      drawSettingsRow(settingsSelection);
+    }
+    return;
+  }
+  const bool left = key == KEY_LEFT || key == KEY_JOY_LEFT;
+  const bool right = key == KEY_RIGHT || key == KEY_JOY_RIGHT;
+  if (!left && !right) return;
+  EricSettings::Values &v = EricSettings::current();
+  // Changes apply at once so they can be judged; they are written to the card on BACK.
+  if (settingsSelection == 0) {
+    if (left && v.brightness > EricSettings::BrightnessMin) --v.brightness;
+    else if (right && v.brightness < EricSettings::BrightnessMax) ++v.brightness;
+    EricSettings::applyBrightness();
+    drawSettingsStatus();
+  } else if (settingsSelection == 1) {
+    if (!EricBoard::hasKeyboardLight()) return;
+    if (left && v.keylight) --v.keylight;
+    else if (right && v.keylight < EricSettings::KeylightMax) ++v.keylight;
+    EricSettings::applyKeylight();
+    drawSettingsStatus();
+  } else if (settingsSelection == 2) {
+    if (left && v.volume) --v.volume;
+    else if (right && v.volume < EricSettings::VolumeMax) ++v.volume;
+    EricSettings::applyVolume();
+  } else if (settingsSelection == 3) {
+    if (left && v.dim) --v.dim;
+    else if (right && v.dim + 1 < EricSettings::DimChoices) ++v.dim;
+  } else if (settingsSelection == SETTINGS_COLOUR_ROW) {
+    // Wraps round, and recolours the whole page so the choice can be seen.
+    v.colour = left ? (v.colour + EricSettings::ColourChoices - 1) % EricSettings::ColourChoices
+                    : (v.colour + 1) % EricSettings::ColourChoices;
+    applyScreenColour();
+    drawSettings();
+    return;
+  } else if (settingsSelection == SETTINGS_SCANLINE_ROW) {
+    if (left && v.scanlines) --v.scanlines;
+    else if (right && v.scanlines + 1 < EricSettings::ScanlineChoices) ++v.scanlines;
+    else return;
+    applyScreenColour();
+    drawSettings();
+    return;
+  } else if (settingsSelection == SETTINGS_ROLLING_ROW) {
+    if (!display.canReadBack()) return;
+    v.rollScan = right ? 1 : 0;
+    if (!v.rollScan) display.hideRollingBand();
+  } else if (settingsSelection == SETTINGS_BOOT_SOUND_ROW || settingsSelection == SETTINGS_KEY_CLICK_ROW) {
+    uint8_t &option = settingsSelection == SETTINGS_BOOT_SOUND_ROW ? v.bootSound : v.keyClick;
+    option = right ? 1 : 0;
+    // Play it, so the choice can be heard.
+    if (option && settingsSelection == SETTINGS_BOOT_SOUND_ROW) EricSounds::boot();
+  }
+  drawSettingsRow(settingsSelection);
 }
 
 void drawScratchpadBody() {
@@ -2011,16 +2459,20 @@ bool isGameRom(const char *name) {
   return ext[0] == '.' && (ext[1] == 'g' || ext[1] == 'G') && (ext[2] == 'b' || ext[2] == 'B');
 }
 
-void refreshGameFolder() {
+// Reads the rows from gameScroll on, and counts every entry in the folder.
+void loadGameWindow() {
   gameEntryCount = 0;
+  gameEntryTotal = 0;
   if (!sdReady) return;
   File directory = SD.open(gameFolder);
   if (!directory || !directory.isDirectory()) { if (directory) directory.close(); return; }
-  while (gameEntryCount < GAME_BROWSER_ITEMS) {
+  while (gameEntryTotal < UINT16_MAX) {
     File entry = directory.openNextFile();
     if (!entry) break;
     const bool directoryEntry = entry.isDirectory();
-    if (directoryEntry || isGameRom(entry.name())) {
+    if (!directoryEntry && !isGameRom(entry.name())) { entry.close(); continue; }
+    const uint16_t index = gameEntryTotal++;
+    if (index >= gameScroll && gameEntryCount < GAME_BROWSER_ITEMS) {
       const char *base = strrchr(entry.name(), '/');
       base = base ? base + 1 : entry.name();
       strncpy(gameEntries[gameEntryCount], base, EXPLORER_NAME_LEN);
@@ -2039,8 +2491,36 @@ void refreshGameFolder() {
     entry.close();
   }
   directory.close();
-  if (gameEntryCount == 0) gameSelection = 0;
-  else if (gameSelection >= gameEntryCount) gameSelection = gameEntryCount - 1;
+}
+
+// Moves the window so the selection is on screen; true when it had to move.
+bool scrollGameWindowToSelection() {
+  uint16_t scroll = gameScroll;
+  if (gameSelection < scroll) scroll = gameSelection;
+  else if (gameSelection >= scroll + GAME_BROWSER_ITEMS) scroll = gameSelection - GAME_BROWSER_ITEMS + 1;
+  if (scroll == gameScroll) return false;
+  gameScroll = scroll;
+  return true;
+}
+
+void refreshGameFolder() {
+  loadGameWindow();
+  // The folder may have shrunk since the selection was made.
+  if (gameEntryTotal == 0) gameSelection = 0;
+  else if (gameSelection >= gameEntryTotal) gameSelection = gameEntryTotal - 1;
+  if (gameEntryTotal > 0 && (scrollGameWindowToSelection() || gameScroll >= gameEntryTotal)) {
+    if (gameScroll >= gameEntryTotal) gameScroll = gameSelection;
+    loadGameWindow();
+  }
+}
+
+// Position counter in the top-right corner of the list box.
+void drawGameBrowserCounter() {
+  display.fillRect(236, 126, 68, 9, COLOR_BLACK);
+  if (gameEntryTotal == 0) return;
+  char counter[16];
+  snprintf(counter, sizeof(counter), "%u/%u", gameSelection + 1, gameEntryTotal);
+  text(COLOR_MUTED, 1, 302 - static_cast<int16_t>(strlen(counter)) * 6, 126, counter);
 }
 
 void drawGameBrowser() {
@@ -2054,28 +2534,38 @@ void drawGameBrowser() {
   display.drawRect(12, 124, 296, 150, COLOR_ACCENT_DARK);
   if (!sdReady) text(COLOR_TEXT, 1, 26, 152, "Insert a FAT32 SD card.");
   else if (gameEntryCount == 0) text(COLOR_MUTED, 1, 26, 152, "No folders or .GB files here.");
-  for (uint8_t i = 0; i < gameEntryCount; ++i) drawGameBrowserRow(i);
+  for (uint8_t i = 0; i < gameEntryCount; ++i) drawGameBrowserRow(gameScroll + i);
+  drawGameBrowserCounter();
   drawFooter("UP/DOWN BROWSE  ENTER OPEN  LEFT UP  BACK HOME");
 }
 
 
 
-void drawGameBrowserRow(uint8_t index) {
-  if (index >= gameEntryCount) return;
-  const int16_t y = 136 + index * 16;
+void drawGameBrowserRow(uint16_t index) {
+  if (index < gameScroll || index - gameScroll >= gameEntryCount) return;
+  const uint8_t slot = static_cast<uint8_t>(index - gameScroll);
+  const int16_t y = 136 + slot * 16;
   const bool selected = index == gameSelection;
   display.fillRect(18, y - 1, 284, 14, COLOR_BLACK);
   if (selected) display.fillRoundRect(18, y - 1, 284, 14, 3, COLOR_SURFACE_2);
   char label[29];
-  clippedText(label, sizeof(label), gameEntries[index], 25);
+  clippedText(label, sizeof(label), gameEntries[slot], 25);
   text(selected ? COLOR_TEXT : COLOR_MUTED, 1, 26, y, selected ? ">" : " ");
-  text(selected ? COLOR_TEXT : COLOR_MUTED, 1, 40, y, gameEntryIsDirectory[index] ? "[D]" : "[GB]");
+  text(selected ? COLOR_TEXT : COLOR_MUTED, 1, 40, y, gameEntryIsDirectory[slot] ? "[D]" : "[GB]");
   text(selected ? COLOR_TEXT : COLOR_MUTED, 1, 70, y, label);
 }
 
-void drawGameBrowserSelection(uint8_t previous) {
-  drawGameBrowserRow(previous);
-  drawGameBrowserRow(gameSelection);
+void drawGameBrowserSelection(uint16_t previous) {
+  if (scrollGameWindowToSelection()) {
+    // Off the loaded window: read the next one and redraw the whole list.
+    loadGameWindow();
+    display.fillRect(18, 135, 284, GAME_BROWSER_ITEMS * 16, COLOR_BLACK);
+    for (uint8_t i = 0; i < gameEntryCount; ++i) drawGameBrowserRow(gameScroll + i);
+  } else {
+    drawGameBrowserRow(previous);
+    drawGameBrowserRow(gameSelection);
+  }
+  drawGameBrowserCounter();
 }
 
 void drawGameNotice(const char *message) {
@@ -2538,6 +3028,7 @@ void handleCalculatorKey(uint8_t key) {
 void openGameWorkspace() {
   strcpy(gameFolder, "/");
   gameSelection = 0;
+  gameScroll = 0;
   gameMode = GameMode::Browser;
   refreshGameFolder();
   switchApp(AppId::GameBoy);
@@ -2619,28 +3110,31 @@ void handleGameKey(uint8_t key) {
     return;
   }
   if (key == KEY_UP || key == KEY_JOY_UP) {
-    const uint8_t previous = gameSelection;
-    if (gameEntryCount && gameSelection > 0) --gameSelection;
+    const uint16_t previous = gameSelection;
+    if (gameEntryTotal && gameSelection > 0) --gameSelection;
     drawGameBrowserSelection(previous);
   } else if (key == KEY_DOWN || key == KEY_JOY_DOWN) {
-    const uint8_t previous = gameSelection;
-    if (gameEntryCount && gameSelection + 1 < gameEntryCount) ++gameSelection;
+    const uint16_t previous = gameSelection;
+    if (gameEntryTotal && gameSelection + 1 < gameEntryTotal) ++gameSelection;
     drawGameBrowserSelection(previous);
   } else if (key == KEY_LEFT || key == KEY_JOY_LEFT) {
     if (strcmp(gameFolder, "/") != 0) {
       char *slash = strrchr(gameFolder, '/');
       if (slash == gameFolder) gameFolder[1] = '\0'; else *slash = '\0';
-      gameSelection = 0; refreshGameFolder(); drawGameBrowser();
+      gameSelection = 0; gameScroll = 0; refreshGameFolder(); drawGameBrowser();
     }
   } else if (key == KEY_BACK) {
     goBack();
   } else if ((key == KEY_ENTER || key == 0x0D || key == KEY_JOY_CENTER) && gameEntryCount) {
-    const char *selectedPath = gameEntryPaths[gameSelection];
-    if (gameEntryIsDirectory[gameSelection]) {
+    const uint8_t slot = static_cast<uint8_t>(gameSelection - gameScroll);
+    if (gameSelection < gameScroll || slot >= gameEntryCount) return;
+    const char *selectedPath = gameEntryPaths[slot];
+    if (gameEntryIsDirectory[slot]) {
       if (selectedPath[0] != '\0' && strlen(selectedPath) < sizeof(gameFolder)) {
         strncpy(gameFolder, selectedPath, sizeof(gameFolder) - 1);
         gameFolder[sizeof(gameFolder) - 1] = '\0';
         gameSelection = 0;
+        gameScroll = 0;
         refreshGameFolder();
         drawGameBrowser();
       }
@@ -2656,147 +3150,21 @@ void handleGameKey(uint8_t key) {
   }
 }
 
-#if 0 
-void openNetworkWorkspace() {
-  networkMode = NetworkMode::List;
-  networkSelection = 0;
-  networkPassword[0] = '\0';
-  networkPasswordLength = 0;
-  EricWiFi::scan();
-  switchApp(AppId::Network);
-}
-
-void drawNetworkWorkspace() {
-  display.fillScreen(COLOR_BG);
-  drawTopBar("W.I.F.I.", "");
-  drawRoundedPanel(12, 66, 296, 48, COLOR_SURFACE, COLOR_ACCENT_DARK);
-  text(COLOR_ACCENT, 1, 22, 76, "WACKY INTERNET FREQUENCING INVENTION");
-  if (EricWiFi::state() == EricWiFi::State::Connected) {
-    char line[48];
-    snprintf(line, sizeof(line), "ONLINE: %s", EricWiFi::connectedName());
-    text(COLOR_TEXT, 1, 22, 94, line);
-  } else if (EricWiFi::state() == EricWiFi::State::Connecting) {
-    text(COLOR_TEXT, 1, 22, 94, "CONNECTING IN BACKGROUND...");
-  } else if (EricWiFi::state() == EricWiFi::State::NoCard) {
-    text(COLOR_TEXT, 1, 22, 94, "INSERT SD CARD TO SAVE A NETWORK");
-  } else {
-    text(COLOR_MUTED, 1, 22, 94, "SELECT A NEARBY NETWORK");
-  }
-  display.drawRect(12, 124, 296, 150, COLOR_ACCENT_DARK);
-  if (networkMode == NetworkMode::Password) {
-    text(COLOR_TEXT, 1, 26, 142, EricWiFi::networkName(networkSelection));
-    text(COLOR_MUTED, 1, 26, 164, "NETWORK PASSWORD");
-    drawNetworkPasswordInput();
-    text(COLOR_MUTED, 1, 26, 222, "ENTER CONNECT  DEL ERASE");
-    text(COLOR_MUTED, 1, 26, 238, "BACK CANCEL");
-  } else if (networkMode == NetworkMode::Status) {
-    if (EricWiFi::state() == EricWiFi::State::Connected) {
-      char ip[32]; snprintf(ip, sizeof(ip), "IP: %s", EricWiFi::ipAddress());
-      text(COLOR_TEXT, 1, 26, 150, "CONNECTED");
-      text(COLOR_TEXT, 1, 26, 170, ip);
-      text(COLOR_MUTED, 1, 26, 208, "ENTER DISCONNECT");
-      text(COLOR_MUTED, 1, 26, 224, "DEL FORGET THIS NETWORK");
-    } else if (EricWiFi::state() == EricWiFi::State::Failed) {
-      text(COLOR_TEXT, 1, 26, 150, "CONNECTION DID NOT COMPLETE.");
-      text(COLOR_MUTED, 1, 26, 174, "CHECK PASSWORD, THEN TRY AGAIN.");
-      text(COLOR_MUTED, 1, 26, 218, "ENTER SCAN AGAIN");
-    } else {
-      text(COLOR_TEXT, 1, 26, 150, "CONNECTING...");
-      text(COLOR_MUTED, 1, 26, 174, "YOU CAN LEAVE THIS SCREEN SAFELY.");
-    }
-  } else if (EricWiFi::networkCount() == 0) {
-    text(COLOR_MUTED, 1, 26, 154, "No networks found. ENTER scans again.");
-  } else {
-    for (uint8_t i = 0; i < EricWiFi::networkCount(); ++i) drawNetworkRow(i);
-  }
-  drawFooter(networkMode == NetworkMode::List ? "UP/DOWN CHOOSE  ENTER JOIN  BACK HOME" : "BACK RETURN");
-}
-
-
-
-void drawNetworkPasswordInput() {
-  display.fillRect(26, 178, 260, 18, COLOR_BLACK);
-  char dots[EricWiFi::PasswordLength + 1];
-  const uint8_t shown = networkPasswordLength > 42 ? 42 : networkPasswordLength;
-  for (uint8_t i = 0; i < shown; ++i) dots[i] = '*';
-  dots[shown] = '\0';
-  text(COLOR_TEXT, 1, 26, 184, dots);
-  display.fillRect(26 + shown * 6, 183, 4, 9, COLOR_ACCENT);
-}
-
-
-
-void drawNetworkRow(uint8_t index) {
-  if (index >= EricWiFi::networkCount()) return;
-  const int16_t y = 138 + index * 16;
-  const bool selected = index == networkSelection;
-  display.fillRect(18, y - 1, 284, 14, COLOR_BLACK);
-  if (selected) display.fillRoundRect(18, y - 1, 284, 14, 3, COLOR_SURFACE_2);
-  char label[31]; clippedText(label, sizeof(label), EricWiFi::networkName(index), 22);
-  char signal[14]; snprintf(signal, sizeof(signal), "%ddBm%s", EricWiFi::networkRssi(index), EricWiFi::networkSecure(index) ? " *" : "");
-  text(selected ? COLOR_TEXT : COLOR_MUTED, 1, 26, y, selected ? ">" : " ");
-  text(selected ? COLOR_TEXT : COLOR_MUTED, 1, 40, y, label);
-  text(selected ? COLOR_TEXT : COLOR_MUTED, 1, 238, y, signal);
-}
-
-void drawNetworkSelection(uint8_t previous) {
-  drawNetworkRow(previous);
-  drawNetworkRow(networkSelection);
-}
-
-void handleNetworkKey(uint8_t key) {
-  if (networkMode == NetworkMode::Password) {
-    if (key == KEY_BACK) { networkMode = NetworkMode::List; drawNetworkWorkspace(); }
-    else if (key == KEY_ENTER || key == 0x0D || key == KEY_JOY_CENTER) {
-      EricWiFi::connect(EricWiFi::networkName(networkSelection), networkPassword);
-      networkMode = NetworkMode::Status; drawNetworkWorkspace();
-    } else if ((key == KEY_DELETE || key == 0x7F) && networkPasswordLength) {
-      networkPassword[--networkPasswordLength] = '\0'; drawNetworkPasswordInput();
-    } else if (key >= 32 && key <= 126 && networkPasswordLength < EricWiFi::PasswordLength) {
-      networkPassword[networkPasswordLength++] = static_cast<char>(key);
-      networkPassword[networkPasswordLength] = '\0'; drawNetworkPasswordInput();
-    }
-    return;
-  }
-  if (networkMode == NetworkMode::Status) {
-    if (key == KEY_BACK) { networkMode = NetworkMode::List; drawNetworkWorkspace(); }
-    else if (key == KEY_DELETE && EricWiFi::state() == EricWiFi::State::Connected) { EricWiFi::forgetSavedNetwork(); networkMode = NetworkMode::List; EricWiFi::scan(); drawNetworkWorkspace(); }
-    else if (key == KEY_ENTER || key == 0x0D || key == KEY_JOY_CENTER) {
-      if (EricWiFi::state() == EricWiFi::State::Connected) EricWiFi::disconnect();
-      else { EricWiFi::scan(); networkMode = NetworkMode::List; }
-      drawNetworkWorkspace();
-    }
-    return;
-  }
-  if (key == KEY_BACK) { goBack(); return; }
-  if (key == KEY_UP || key == KEY_JOY_UP) {
-    const uint8_t previous = networkSelection;
-    if (networkSelection) --networkSelection;
-    if (networkSelection != previous) drawNetworkSelection(previous);
-  }
-  else if (key == KEY_DOWN || key == KEY_JOY_DOWN) {
-    const uint8_t previous = networkSelection;
-    if (networkSelection + 1 < EricWiFi::networkCount()) ++networkSelection;
-    if (networkSelection != previous) drawNetworkSelection(previous);
-  }
-  else if (key == KEY_ENTER || key == 0x0D || key == KEY_JOY_CENTER) {
-    if (EricWiFi::networkCount() == 0) EricWiFi::scan();
-    else if (EricWiFi::networkSecure(networkSelection)) { networkPassword[0] = '\0'; networkPasswordLength = 0; networkMode = NetworkMode::Password; }
-    else { EricWiFi::connect(EricWiFi::networkName(networkSelection), ""); networkMode = NetworkMode::Status; }
-    drawNetworkWorkspace();
-  }
-}
-#endif
-
 void openRadioWorkspace() {
-  radioSelection = 0;
+  EricRadio::loadStations(sdReady);
+  // Start on the station played last time (selected, not tuned), or the one on air.
+  const EricRadio::State current = EricRadio::state();
+  const int last = (current == EricRadio::State::Connecting || current == EricRadio::State::Playing)
+                       ? EricRadio::station() : EricRadio::lastStation(sdReady);
+  radioSelection = last > 0 ? static_cast<uint8_t>(last) : 0;
+  radioScroll = radioSelection >= RADIO_VISIBLE_ROWS ? radioSelection - RADIO_VISIBLE_ROWS + 1 : 0;
   lastRadioState = EricRadio::state();
   switchApp(AppId::Radio);
 }
 
 void drawRadioRow(uint8_t index) {
-  if (index >= EricRadio::StationCount) return;
-  const int16_t y = 140 + index * 28;
+  if (index >= EricRadio::stationCount() || index < radioScroll || index >= radioScroll + RADIO_VISIBLE_ROWS) return;
+  const int16_t y = 140 + (index - radioScroll) * 28;
   const EricRadio::State current = EricRadio::state();
   const bool selected = index == radioSelection;
   const bool active = (current == EricRadio::State::Connecting || current == EricRadio::State::Playing) && index == EricRadio::station();
@@ -2811,9 +3179,30 @@ void drawRadioRow(uint8_t index) {
   }
 }
 
+// Position counter in the top-right corner of the list box.
+void drawRadioCounter() {
+  display.fillRect(236, 126, 68, 10, COLOR_BLACK);
+  char counter[12];
+  snprintf(counter, sizeof(counter), "%u/%u", radioSelection + 1, EricRadio::stationCount());
+  text(COLOR_MUTED, 1, 302 - static_cast<int16_t>(strlen(counter)) * 6, 127, counter);
+}
+
+void drawRadioList() {
+  for (uint8_t i = radioScroll; i < radioScroll + RADIO_VISIBLE_ROWS && i < EricRadio::stationCount(); ++i) drawRadioRow(i);
+  drawRadioCounter();
+}
+
 void drawRadioSelection(uint8_t previous) {
-  drawRadioRow(previous);
-  drawRadioRow(radioSelection);
+  // Keep the selection on screen, redrawing the whole list when it scrolls.
+  if (radioSelection < radioScroll) radioScroll = radioSelection;
+  else if (radioSelection >= radioScroll + RADIO_VISIBLE_ROWS) radioScroll = radioSelection - RADIO_VISIBLE_ROWS + 1;
+  else {
+    drawRadioRow(previous);
+    drawRadioRow(radioSelection);
+    drawRadioCounter();
+    return;
+  }
+  drawRadioList();
 }
 
 void drawRadioWorkspace() {
@@ -2823,15 +3212,44 @@ void drawRadioWorkspace() {
   ditherRect(18, 72, 284, 36, COLOR_ACCENT_DARK, 6);
   text(COLOR_ACCENT, 1, 22, 76, "REALLY AWESOME DIGITAL INTERNET OUTPUT");
   const EricRadio::State current = EricRadio::state();
-  if (current == EricRadio::State::Playing) text(COLOR_TEXT, 1, 22, 94, "NOW PLAYING // LIVE AUDIO STREAM");
+  if (current == EricRadio::State::Playing) drawRadioNowPlaying();
   else if (current == EricRadio::State::Connecting) text(COLOR_TEXT, 1, 22, 94, EricRadio::message());
   else if (current == EricRadio::State::Failed) text(COLOR_TEXT, 1, 22, 94, EricRadio::message());
   else if (WiFi.status() == WL_CONNECTED) text(COLOR_MUTED, 1, 22, 94, "SELECT A STATION // ENTER TO TUNE");
   else if (networkJoinPending) text(COLOR_TEXT, 1, 22, 94, "W.I.F.I. STILL CONNECTING // WAIT");
   else text(COLOR_TEXT, 1, 22, 94, "CONNECT W.I.F.I. BEFORE TUNING");
   display.drawRect(12, 124, 296, 150, COLOR_ACCENT_DARK);
-  for (uint8_t i = 0; i < EricRadio::StationCount; ++i) drawRadioRow(i);
+  if (EricRadio::skippedStations() > 0) {
+    char note[40];
+    snprintf(note, sizeof(note), "RADIO.CFG: %u LINE%s SKIPPED", EricRadio::skippedStations(), EricRadio::skippedStations() == 1 ? "" : "S");
+    text(COLOR_ACCENT, 1, 18, 127, note);
+  }
+  drawRadioList();
   drawFooter("UP/DOWN SELECT  ENTER TUNE/STOP  BACK HOME");
+}
+
+// The status line inside the radio panel while a station plays: the song title when
+// the station sends one. Redraws only that strip, so a title change mid-stream
+// doesn't stall the audio with a full repaint.
+void drawRadioNowPlaying() {
+  lastRadioTitleVersion = EricRadio::nowPlayingVersion();
+  display.fillRect(18, 90, 284, 12, COLOR_SURFACE);
+  ditherRect(18, 90, 284, 12, COLOR_ACCENT_DARK, 6);
+  const char *title = EricRadio::nowPlaying();
+  if (title[0] == '\0') {
+    text(COLOR_TEXT, 1, 22, 94, "NOW PLAYING // LIVE AUDIO STREAM");
+    return;
+  }
+  // 46 characters fit across the panel; longer titles end in "...".
+  char line[47];
+  const size_t length = strlen(title);
+  if (length < sizeof(line)) {
+    strcpy(line, title);
+  } else {
+    memcpy(line, title, sizeof(line) - 4);
+    strcpy(line + sizeof(line) - 4, "...");
+  }
+  text(COLOR_TEXT, 1, 22, 94, line);
 }
 
 void handleRadioKey(uint8_t key) {
@@ -2842,9 +3260,10 @@ void handleRadioKey(uint8_t key) {
     if (previous != radioSelection) drawRadioSelection(previous);
   } else if (key == KEY_DOWN || key == KEY_JOY_DOWN) {
     const uint8_t previous = radioSelection;
-    if (radioSelection + 1 < EricRadio::StationCount) ++radioSelection;
+    if (radioSelection + 1 < EricRadio::stationCount()) ++radioSelection;
     if (previous != radioSelection) drawRadioSelection(previous);
   } else if (key == KEY_ENTER || key == 0x0D || key == KEY_JOY_CENTER) {
+    if (EricRadio::stationCount() == 0) return;
     const EricRadio::State current = EricRadio::state();
     if ((current == EricRadio::State::Connecting || current == EricRadio::State::Playing) && EricRadio::station() == radioSelection) EricRadio::stop();
     else EricRadio::play(radioSelection);
@@ -2852,88 +3271,6 @@ void handleRadioKey(uint8_t key) {
     drawRadioWorkspace();
   }
 }
-
-#if 0 
-void oldRadioWorkspace() {
-  radioSelection = 0;
-  switchApp(AppId::Radio);
-}
-
-void drawRadioWorkspace() {
-  display.fillScreen(COLOR_BG);
-  drawTopBar("R.A.D.I.O.", "");
-  drawRoundedPanel(12, 66, 296, 48, COLOR_SURFACE, COLOR_ACCENT_DARK);
-  ditherRect(18, 72, 284, 36, COLOR_ACCENT_DARK, 6);
-  text(COLOR_ACCENT, 1, 22, 76, "REALLY AWESOME DIGITAL INTERNET OUTPUT");
-
-  const EricRadio::State radioState = EricRadio::state();
-  if (radioState == EricRadio::State::Playing) text(COLOR_TEXT, 1, 22, 94, "NOW PLAYING // LIVE STREAM");
-  else if (radioState == EricRadio::State::Connecting) text(COLOR_TEXT, 1, 22, 94, "TUNING... KEEP THIS SCREEN OPEN");
-  else if (radioState == EricRadio::State::Failed) text(COLOR_TEXT, 1, 22, 94, "STREAM UNAVAILABLE // TRY AGAIN");
-  else if (EricWiFi::state() != EricWiFi::State::Connected) text(COLOR_TEXT, 1, 22, 94, "CONNECT W.I.F.I. BEFORE TUNING");
-  else text(COLOR_MUTED, 1, 22, 94, "SELECT A STATION // ENTER TO TUNE");
-
-  display.drawRect(12, 124, 296, 150, COLOR_ACCENT_DARK);
-  for (uint8_t i = 0; i < EricRadio::StationCount; ++i) {
-    const int16_t y = 140 + i * 28;
-    const bool selected = i == radioSelection;
-    const bool active = (radioState == EricRadio::State::Connecting || radioState == EricRadio::State::Playing) && i == EricRadio::station();
-    if (selected) display.fillRoundRect(18, y - 3, 284, 24, 3, COLOR_SURFACE_2);
-    text(selected ? COLOR_TEXT : COLOR_MUTED, 1, 26, y, selected ? ">" : " ");
-    text(active ? COLOR_ACCENT : (selected ? COLOR_TEXT : COLOR_MUTED), 1, 42, y, EricRadio::stationName(i));
-    text(selected ? COLOR_MUTED : COLOR_ACCENT_DARK, 1, 42, y + 11, EricRadio::stationGenre(i));
-    if (active) text(COLOR_ACCENT, 1, 250, y, radioState == EricRadio::State::Playing ? "ON AIR" : "...");
-  }
-  drawFooter("UP/DOWN SELECT  ENTER TUNE/STOP  BACK HOME");
-}
-
-
-
-void drawRadioRow(uint8_t index) {
-  if (index >= EricRadio::StationCount) return;
-  const int16_t y = 140 + index * 28;
-  const EricRadio::State radioState = EricRadio::state();
-  const bool selected = index == radioSelection;
-  const bool active = (radioState == EricRadio::State::Connecting || radioState == EricRadio::State::Playing) && index == EricRadio::station();
-  display.fillRect(18, y - 3, 284, 24, COLOR_BLACK);
-  if (selected) display.fillRoundRect(18, y - 3, 284, 24, 3, COLOR_SURFACE_2);
-  text(selected ? COLOR_TEXT : COLOR_MUTED, 1, 26, y, selected ? ">" : " ");
-  text(active ? COLOR_ACCENT : (selected ? COLOR_TEXT : COLOR_MUTED), 1, 42, y, EricRadio::stationName(index));
-  text(selected ? COLOR_MUTED : COLOR_ACCENT_DARK, 1, 42, y + 11, EricRadio::stationGenre(index));
-  if (active) text(COLOR_ACCENT, 1, 250, y, radioState == EricRadio::State::Playing ? "ON AIR" : "...");
-}
-
-void drawRadioSelection(uint8_t previous) {
-  drawRadioRow(previous);
-  drawRadioRow(radioSelection);
-}
-
-void handleRadioKey(uint8_t key) {
-  if (key == KEY_BACK) { goBack(); return; }
-  if (key == KEY_UP || key == KEY_JOY_UP) {
-    const uint8_t previous = radioSelection;
-    if (radioSelection > 0) --radioSelection;
-    if (radioSelection != previous) drawRadioSelection(previous);
-  } else if (key == KEY_DOWN || key == KEY_JOY_DOWN) {
-    const uint8_t previous = radioSelection;
-    if (radioSelection + 1 < EricRadio::StationCount) ++radioSelection;
-    if (radioSelection != previous) drawRadioSelection(previous);
-  } else if (key == KEY_ENTER || key == 0x0D || key == KEY_JOY_CENTER) {
-    const EricRadio::State radioState = EricRadio::state();
-    if ((radioState == EricRadio::State::Connecting || radioState == EricRadio::State::Playing) && EricRadio::station() == radioSelection) {
-      EricRadio::stop();
-    } else if (EricWiFi::state() == EricWiFi::State::Connected) {
-      EricRadio::start(radioSelection);
-    }
-    
-    
-    drawRadioWorkspace();
-  }
-}
-
-#endif
-
-
 
 void setNetworkStatus(const char *message) {
   strncpy(networkStatus, message, sizeof(networkStatus) - 1);
@@ -2967,10 +3304,16 @@ void scanNearbyNetworks() {
 }
 
 void openNetworkWorkspace() {
-  networkMode = NetworkMode::Survey;
   networkPassword[0] = '\0';
   networkPasswordLength = 0;
-  scanNearbyNetworks();
+  // A scan would interrupt a join that is still associating (such as the saved
+  // network tried at boot), so show its progress instead.
+  if (networkJoinPending) {
+    networkMode = NetworkMode::Status;
+  } else {
+    networkMode = NetworkMode::Survey;
+    scanNearbyNetworks();
+  }
   switchApp(AppId::Network);
 }
 
@@ -2980,8 +3323,10 @@ void drawNetworkRow(uint8_t index) {
   const bool selected = index == networkSelection;
   display.fillRect(18, y - 1, 284, 14, COLOR_BLACK);
   if (selected) display.fillRoundRect(18, y - 1, 284, 14, 3, COLOR_SURFACE_2);
-  char label[29];
-  clippedText(label, sizeof(label), networkNames[index], 20);
+  char name[29];
+  clippedText(name, sizeof(name), networkNames[index], 18);
+  char label[32];
+  snprintf(label, sizeof(label), "%s%s", EricWifiConfig::passwordFor(networkNames[index]) ? "+ " : "", name);
   char signal[14];
   snprintf(signal, sizeof(signal), "%ddBm%s", networkRssi[index], networkSecure[index] ? " *" : "");
   text(selected ? COLOR_TEXT : COLOR_MUTED, 1, 26, y, selected ? ">" : " ");
@@ -3171,8 +3516,14 @@ void drawNetworkTransfer() {
   drawRoundedPanel(12, 66, 296, 174, COLOR_SURFACE, COLOR_ACCENT_DARK);
   ditherRect(18, 72, 284, 162, COLOR_ACCENT_DARK, 6);
   text(COLOR_ACCENT, 1, 24, 78, "PHONE FILE TRANSFER");
-  text(COLOR_TEXT, 1, 24, 96, "1. JOIN   ERIC-Files");
-  text(COLOR_TEXT, 1, 24, 108, "2. PASSWORD   eosfiles");
+  char value[48];
+  char line[64];
+  clippedText(value, sizeof(value), EricTransfer::hotspotName(), 36);
+  snprintf(line, sizeof(line), "1. JOIN   %s", value);
+  text(COLOR_TEXT, 1, 24, 96, line);
+  clippedText(value, sizeof(value), EricTransfer::hotspotPassword(), 32);
+  snprintf(line, sizeof(line), "2. PASSWORD   %s", value);
+  text(COLOR_TEXT, 1, 24, 108, line);
   text(COLOR_TEXT, 1, 24, 120, "3. OPEN IN BROWSER");
   
   
@@ -3211,7 +3562,7 @@ void drawNetworkWorkspace() {
   display.drawRect(12, 124, 296, 150, COLOR_ACCENT_DARK);
   if (networkMode == NetworkMode::Password) {
     text(COLOR_TEXT, 1, 26, 142, networkNames[networkSelection]);
-    text(COLOR_MUTED, 1, 26, 164, "NETWORK PASSWORD (RAM ONLY)");
+    text(COLOR_MUTED, 1, 26, 164, sdReady ? "NETWORK PASSWORD (SAVED TO SD)" : "NETWORK PASSWORD (RAM ONLY)");
     drawNetworkPasswordInput();
     text(COLOR_MUTED, 1, 26, 222, networkPasswordRevealed ? "ENTER CONNECT  DEL ERASE  F1 HIDE" : "ENTER CONNECT  DEL ERASE  F1 SHOW");
   } else if (networkMode == NetworkMode::Status) {
@@ -3237,6 +3588,9 @@ void drawNetworkWorkspace() {
 void startSelectedNetwork() {
   if (networkSelection >= networkCount) return;
   setNetworkStatus("CONNECTING...");
+  autoJoinIndex = -1;
+  strncpy(networkJoinSsid, networkNames[networkSelection], NETWORK_NAME_LEN);
+  networkJoinSsid[NETWORK_NAME_LEN] = '\0';
   WiFi.begin(networkNames[networkSelection], networkSecure[networkSelection] ? networkPassword : "");
   networkConnectStartedAt = millis();
   networkJoinPending = true;
@@ -3248,6 +3602,22 @@ void startSelectedNetwork() {
 
 
 constexpr uint32_t NETWORK_JOIN_TIMEOUT_MS = 45000UL;
+constexpr uint32_t AUTO_JOIN_TIMEOUT_MS = 20000UL;
+
+// Start joining saved network `from` (or the next one after it that exists).
+// Non-blocking, so the boot screen and apps keep running while it associates.
+bool startAutoJoin(uint8_t from) {
+  if (from >= EricWifiConfig::count()) return false;
+  const EricWifiConfig::Network &network = EricWifiConfig::at(from);
+  autoJoinIndex = static_cast<int8_t>(from);
+  char line[40];
+  snprintf(line, sizeof(line), "JOINING %s", network.ssid);
+  setNetworkStatus(line);
+  WiFi.beginNoBlock(network.ssid, network.password);
+  networkConnectStartedAt = millis();
+  networkJoinPending = true;
+  return true;
+}
 
 void serviceNetworkConnection() {
   if (!networkJoinPending) return;
@@ -3255,7 +3625,16 @@ void serviceNetworkConnection() {
   if (status == WL_CONNECTED) {
     networkJoinPending = false;
     networkConnectStartedAt = 0;
-    setNetworkStatus("CONNECTED");
+    if (autoJoinIndex >= 0) {
+      char line[40];
+      snprintf(line, sizeof(line), "CONNECTED TO %s", EricWifiConfig::at(autoJoinIndex).ssid);
+      setNetworkStatus(line);
+      autoJoinIndex = -1;
+    } else {
+      // Only a join the user started is saved, so the order in WIFI.CFG stays theirs.
+      const char *password = networkSecure[networkSelection] ? networkPassword : "";
+      setNetworkStatus(EricWifiConfig::remember(networkJoinSsid, password) ? "CONNECTED - SAVED TO SD" : "CONNECTED");
+    }
     
     
     
@@ -3266,6 +3645,18 @@ void serviceNetworkConnection() {
   
   
   
+  if (autoJoinIndex >= 0) {
+    // A saved network that is out of range never reports failure, so each one gets
+    // a fixed window before the next is tried.
+    if (millis() - networkConnectStartedAt <= AUTO_JOIN_TIMEOUT_MS) return;
+    networkJoinPending = false;
+    if (!startAutoJoin(static_cast<uint8_t>(autoJoinIndex + 1))) {
+      autoJoinIndex = -1;
+      setNetworkStatus("NO SAVED NETWORK IN RANGE");
+    }
+    if (activeApp == AppId::Network) drawNetworkWorkspace();
+    return;
+  }
   const bool settled = status == WL_CONNECT_FAILED || status == WL_IDLE_STATUS;
   if (!settled) return;
   if (millis() - networkConnectStartedAt <= NETWORK_JOIN_TIMEOUT_MS) return;
@@ -3309,8 +3700,12 @@ void handleNetworkKey(uint8_t key) {
         setNetworkStatus("DISCONNECTED");
         networkMode = NetworkMode::Survey;
       } else {
-        
-        networkMode = NetworkMode::Password;
+        // Matches the on-screen "ENTER SCAN AGAIN": drop any join still in progress
+        // (it may be a saved network tried at boot) and list what is in range.
+        networkJoinPending = false;
+        autoJoinIndex = -1;
+        networkMode = NetworkMode::Survey;
+        scanNearbyNetworks();
       }
       drawNetworkWorkspace();
     }
@@ -3329,266 +3724,19 @@ void handleNetworkKey(uint8_t key) {
   else if (key == KEY_DOWN || key == KEY_JOY_DOWN) { const uint8_t previous = networkSelection; if (networkSelection + 1 < networkCount) ++networkSelection; if (previous != networkSelection) drawNetworkSelection(previous); }
   else if (key == KEY_ENTER || key == 0x0D || key == KEY_JOY_CENTER) {
     if (!networkCount) { scanNearbyNetworks(); drawNetworkWorkspace(); }
-    else if (networkSecure[networkSelection]) { networkPassword[0] = '\0'; networkPasswordLength = 0; networkPasswordRevealed = false; networkMode = NetworkMode::Password; drawNetworkWorkspace(); }
+    else if (networkSecure[networkSelection]) {
+      const char *saved = EricWifiConfig::passwordFor(networkNames[networkSelection]);
+      strncpy(networkPassword, saved ? saved : "", NETWORK_PASSWORD_LEN);
+      networkPassword[NETWORK_PASSWORD_LEN] = '\0';
+      networkPasswordLength = strlen(networkPassword);
+      networkPasswordRevealed = false;
+      if (saved) startSelectedNetwork();
+      else networkMode = NetworkMode::Password;
+      drawNetworkWorkspace();
+    }
     else { startSelectedNetwork(); drawNetworkWorkspace(); }
   }
 }
-
-#if 0
-
-void openBlueExchangeWorkspace() {
-  EricBlue::reset();
-  blueMode = BlueMode::Status;
-  blueAction = BlueAction::Power;
-  blueTransferAction = BlueTransferAction::Receive;
-  blueNotice[0] = '\0';
-  switchApp(AppId::BlueExchange);
-}
-
-void drawBlueExchangeStatus() {
-  display.fillRect(20, 116, 280, 118, COLOR_SURFACE);
-  const EricBlueBt::State radio = EricBlueBt::state();
-  const EricBlue::State transfer = EricBlue::state();
-  text(COLOR_TEXT, 1, 22, 122, EricBlueBt::message());
-  if (radio == EricBlueBt::State::Off) {
-    text(COLOR_MUTED, 1, 22, 148, "DEL: BLUETOOTH CONTROLS");
-    text(COLOR_MUTED, 1, 22, 166, "Bluetooth is off. Wi-Fi is untouched.");
-    text(COLOR_MUTED, 1, 22, 184, "Turn it on before pairing or transfer.");
-  } else if (transfer == EricBlue::State::Offer) {
-    const EricBlue::Offer &item = EricBlue::offer();
-    char name[34];
-    clippedText(name, sizeof(name), item.name, 30);
-    char size[40];
-    snprintf(size, sizeof(size), "FILE: %s  %lu BYTES", name, static_cast<unsigned long>(item.declaredBytes));
-    text(COLOR_TEXT, 1, 22, 148, size);
-    text(COLOR_ACCENT, 1, 22, 174, "ENTER ACCEPT  BACK REJECT");
-    text(COLOR_MUTED, 1, 22, 194, "Nothing is written until you accept.");
-  } else if (transfer == EricBlue::State::Receiving) {
-    const EricBlue::Offer &item = EricBlue::offer();
-    char progress[44];
-    snprintf(progress, sizeof(progress), "RECEIVED: %lu / %lu", static_cast<unsigned long>(item.receivedBytes), static_cast<unsigned long>(item.declaredBytes));
-    text(COLOR_ACCENT, 1, 22, 154, "RECEIVING TO /ERIC/INBOX/");
-    text(COLOR_TEXT, 1, 22, 176, progress);
-    text(COLOR_MUTED, 1, 22, 202, "BACK CANCELS AND REMOVES PARTIAL FILE");
-  } else if (transfer == EricBlue::State::Complete) {
-    text(COLOR_ACCENT, 1, 22, 154, "FILE SAVED TO /ERIC/INBOX/");
-    text(COLOR_MUTED, 1, 22, 180, "ENTER: RECEIVE ANOTHER FILE");
-  } else if (radio == EricBlueBt::State::Ready) {
-    text(COLOR_ACCENT, 1, 22, 148, "BLUETOOTH ON // E.R.I.C. VISIBLE");
-    text(COLOR_MUTED, 1, 22, 170, "DEL: PAIR, RECEIVE, OR SEND");
-    text(COLOR_MUTED, 1, 22, 192, "BACK STOPS BLUETOOTH.");
-  } else {
-    text(COLOR_MUTED, 1, 22, 150, EricBlueBt::message());
-    text(COLOR_MUTED, 1, 22, 176, "DEL shows the available controls.");
-  }
-}
-
-void drawBlueControls() {
-  drawRoundedPanel(28, 72, 264, 182, COLOR_SURFACE, COLOR_ACCENT);
-  ditherRect(34, 78, 252, 170, COLOR_ACCENT_DARK, 6);
-  text(COLOR_ACCENT, 1, 46, 88, "B.L.U.E. CONTROLS");
-  for (uint8_t i = 0; i < 6; ++i) drawBlueControlRow(i);
-  text(COLOR_MUTED, 1, 46, 230, "UP/DOWN CHOOSE  ENTER RUN  BACK CLOSE");
-}
-
-
-
-void drawBlueControlRow(uint8_t index) {
-  if (index >= 6) return;
-  const bool on = EricBlueBt::state() == EricBlueBt::State::Ready || EricBlueBt::state() == EricBlueBt::State::Connected;
-  const char *items[] = {on ? "Turn Bluetooth off" : "Turn Bluetooth on", "Pair a phone", "Receive from phone", "Send a file", "How transfers work", "Close menu"};
-  const int16_t y = 112 + index * 19;
-  const bool selected = index == static_cast<uint8_t>(blueAction);
-  display.fillRect(42, y - 2, 236, 16, COLOR_SURFACE);
-  if (selected) display.fillRoundRect(42, y - 2, 236, 16, 3, COLOR_SURFACE_2);
-  text(selected ? COLOR_TEXT : COLOR_MUTED, 1, 50, y, selected ? ">" : " ");
-  text(selected ? COLOR_TEXT : COLOR_MUTED, 1, 66, y, items[index]);
-}
-
-void drawBlueControlSelection(uint8_t previous) {
-  drawBlueControlRow(previous);
-  drawBlueControlRow(static_cast<uint8_t>(blueAction));
-}
-
-void drawBlueNotice() {
-  drawRoundedPanel(28, 96, 264, 122, COLOR_SURFACE, COLOR_ACCENT);
-  ditherRect(34, 102, 252, 110, COLOR_ACCENT_DARK, 6);
-  text(COLOR_ACCENT, 1, 46, 112, "B.L.U.E.");
-  char first[39];
-  char second[39];
-  clippedText(first, sizeof(first), blueNotice, 38);
-  text(COLOR_TEXT, 1, 46, 140, first);
-  text(COLOR_MUTED, 1, 46, 174, "ENTER OR BACK TO CONTINUE");
-}
-
-void drawBlueTransferMenu() {
-  drawRoundedPanel(34, 90, 252, 138, COLOR_SURFACE, COLOR_ACCENT);
-  text(COLOR_ACCENT, 1, 50, 106, "TRANSFER");
-  for (uint8_t i = 0; i < 3; ++i) drawBlueTransferRow(i);
-  text(COLOR_MUTED, 1, 50, 204, "ENTER CHOOSE  BACK CLOSE");
-}
-
-void drawBlueTransferRow(uint8_t index) {
-  if (index >= 3) return;
-  const char *items[] = {"Receive from Android", "Send a file to phone", "Cancel"};
-  const int16_t y = 132 + index * 22;
-  const bool selected = index == static_cast<uint8_t>(blueTransferAction);
-  display.fillRect(46, y - 2, 222, 17, COLOR_SURFACE);
-  if (selected) display.fillRoundRect(46, y - 2, 222, 17, 3, COLOR_SURFACE_2);
-  text(selected ? COLOR_TEXT : COLOR_MUTED, 1, 54, y, selected ? ">" : " ");
-  text(selected ? COLOR_TEXT : COLOR_MUTED, 1, 70, y, items[index]);
-}
-
-void drawBlueTransferSelection(uint8_t previous) {
-  drawBlueTransferRow(previous);
-  drawBlueTransferRow(static_cast<uint8_t>(blueTransferAction));
-}
-
-void drawBluePairing() {
-  drawRoundedPanel(28, 82, 264, 150, COLOR_SURFACE, COLOR_ACCENT);
-  text(COLOR_ACCENT, 1, 46, 98, "PAIR A PHONE");
-  if (EricBlueBt::hasConfirmation()) {
-    char code[28];
-    snprintf(code, sizeof(code), "CODE: %06lu", static_cast<unsigned long>(EricBlueBt::confirmationCode()));
-    text(COLOR_TEXT, 2, 94, 122, code);
-    text(COLOR_TEXT, 1, 46, 158, "Does your phone show the same code?");
-    text(COLOR_ACCENT, 1, 46, 184, "ENTER APPROVE  BACK REJECT");
-    text(COLOR_MUTED, 1, 46, 204, "Approve only when both codes match.");
-  } else if (EricBlueBt::connected()) {
-    text(COLOR_ACCENT, 1, 46, 136, "PHONE PAIRED FOR THIS SESSION");
-    text(COLOR_MUTED, 1, 46, 166, "DEL: CHOOSE A TRANSFER ACTION");
-    text(COLOR_MUTED, 1, 46, 198, "BACK RETURNS TO B.L.U.E. CONTROLS.");
-  } else {
-    text(COLOR_TEXT, 1, 46, 132, "On Android, open Bluetooth settings");
-    text(COLOR_TEXT, 1, 46, 148, "and select E.R.I.C. Object Push.");
-    text(COLOR_MUTED, 1, 46, 178, "Wait here for the confirmation code.");
-    text(COLOR_MUTED, 1, 46, 204, "BACK CANCELS PAIRING.");
-  }
-}
-
-void drawBlueExchangeWorkspace() {
-  display.fillScreen(COLOR_BG);
-  drawTopBar("B.L.U.E.", "");
-  drawRoundedPanel(12, 66, 296, 174, COLOR_SURFACE, COLOR_ACCENT_DARK);
-  ditherRect(18, 72, 284, 162, COLOR_ACCENT_DARK, 6);
-  text(COLOR_ACCENT, 1, 22, 78, "BEAMING LOCAL USER EXCHANGE");
-  text(COLOR_TEXT, 1, 22, 98, "ANDROID CLASSIC OBJECT PUSH");
-  drawBlueExchangeStatus();
-  if (blueMode == BlueMode::Controls) drawBlueControls();
-  else if (blueMode == BlueMode::Pairing) drawBluePairing();
-  else if (blueMode == BlueMode::Transfer) drawBlueTransferMenu();
-  else if (blueMode == BlueMode::Notice) drawBlueNotice();
-  drawFooter(blueMode == BlueMode::Status ? "DEL CONTROLS  BACK STOP + HOME  ESC MENU" : "BACK CLOSES THIS MENU");
-}
-
-void handleBlueExchangeKey(uint8_t key) {
-  const bool enter = key == KEY_ENTER || key == 0x0D || key == KEY_JOY_CENTER;
-  const EricBlue::State transfer = EricBlue::state();
-  if (blueMode == BlueMode::Notice) {
-    if (enter || key == KEY_BACK) { blueMode = BlueMode::Controls; drawBlueExchangeWorkspace(); }
-    return;
-  }
-  if (blueMode == BlueMode::Pairing) {
-    if (EricBlueBt::hasConfirmation()) {
-      if (enter) EricBlueBt::confirmPairing();
-      else if (key == KEY_BACK) EricBlueBt::rejectPairing();
-      drawBlueExchangeWorkspace();
-    } else if (key == KEY_BACK || enter) {
-      blueMode = BlueMode::Controls;
-      drawBlueExchangeWorkspace();
-    }
-    return;
-  }
-  if (blueMode == BlueMode::Transfer) {
-    if (key == KEY_BACK) { blueMode = BlueMode::Controls; drawBlueExchangeWorkspace(); return; }
-    if (key == KEY_UP || key == KEY_JOY_UP) {
-      const uint8_t previous = static_cast<uint8_t>(blueTransferAction);
-      blueTransferAction = static_cast<BlueTransferAction>((previous + 2) % 3);
-      drawBlueTransferSelection(previous);
-      return;
-    } else if (key == KEY_DOWN || key == KEY_JOY_DOWN) {
-      const uint8_t previous = static_cast<uint8_t>(blueTransferAction);
-      blueTransferAction = static_cast<BlueTransferAction>((previous + 1) % 3);
-      drawBlueTransferSelection(previous);
-      return;
-    } else if (enter) {
-      if (blueTransferAction == BlueTransferAction::Receive) {
-        EricBlueBt::start();
-        strncpy(blueNotice, EricBlueBt::state() == EricBlueBt::State::Ready ? "Use Android Share via Bluetooth." : "Object Push transport is not installed.", sizeof(blueNotice) - 1);
-      } else if (blueTransferAction == BlueTransferAction::Send) {
-        strncpy(blueNotice, "Sending files needs the Object Push client.", sizeof(blueNotice) - 1);
-      } else { blueMode = BlueMode::Controls; drawBlueExchangeWorkspace(); return; }
-      blueNotice[sizeof(blueNotice) - 1] = '\0';
-      blueMode = BlueMode::Notice;
-    }
-    drawBlueExchangeWorkspace();
-    return;
-  }
-  if (blueMode == BlueMode::Controls) {
-    if (key == KEY_BACK) { blueMode = BlueMode::Status; drawBlueExchangeWorkspace(); return; }
-    if (key == KEY_UP || key == KEY_JOY_UP) {
-      const uint8_t previous = static_cast<uint8_t>(blueAction);
-      blueAction = static_cast<BlueAction>((previous + 5) % 6);
-      drawBlueControlSelection(previous);
-      return;
-    } else if (key == KEY_DOWN || key == KEY_JOY_DOWN) {
-      const uint8_t previous = static_cast<uint8_t>(blueAction);
-      blueAction = static_cast<BlueAction>((previous + 1) % 6);
-      drawBlueControlSelection(previous);
-      return;
-    } else if (enter) {
-      if (blueAction == BlueAction::Power) {
-        if (EricBlueBt::state() == EricBlueBt::State::Off) {
-          
-          
-          if (WiFi.status() == WL_CONNECTED) WiFi.disconnect();
-          EricBlueBt::start();
-          if (EricBlueBt::state() != EricBlueBt::State::Ready) {
-            strncpy(blueNotice, "Bluetooth driver is unavailable in this build.", sizeof(blueNotice) - 1);
-            blueMode = BlueMode::Notice;
-          }
-        } else EricBlueBt::stop();
-      } else if (blueAction == BlueAction::Pair) {
-        if (EricBlueBt::state() == EricBlueBt::State::Ready || EricBlueBt::state() == EricBlueBt::State::Connected) {
-          EricBlueBt::beginPairing();
-          blueMode = BlueMode::Pairing;
-        } else { strncpy(blueNotice, "Turn Bluetooth on before pairing.", sizeof(blueNotice) - 1); blueMode = BlueMode::Notice; }
-      } else if (blueAction == BlueAction::Receive || blueAction == BlueAction::Send) {
-        blueTransferAction = blueAction == BlueAction::Receive ? BlueTransferAction::Receive : BlueTransferAction::Send;
-        blueMode = BlueMode::Transfer;
-      } else if (blueAction == BlueAction::About) {
-        strncpy(blueNotice, "Android uses Bluetooth Share for Object Push.", sizeof(blueNotice) - 1);
-        blueMode = BlueMode::Notice;
-      } else { blueMode = BlueMode::Status; }
-      blueNotice[sizeof(blueNotice) - 1] = '\0';
-    }
-    drawBlueExchangeWorkspace();
-    return;
-  }
-  if (transfer == EricBlue::State::Offer) {
-    if (enter) EricBlueBt::acceptOffer();
-    else if (key == KEY_BACK) EricBlueBt::rejectOffer();
-    drawBlueExchangeWorkspace();
-    return;
-  }
-  if (transfer == EricBlue::State::Receiving) {
-    if (key == KEY_BACK) { EricBlueBt::stop(); drawBlueExchangeWorkspace(); }
-    return;
-  }
-  if (key == KEY_DELETE || key == 0x7F) {
-    blueMode = BlueMode::Controls;
-    drawBlueExchangeWorkspace();
-  } else if (enter) {
-    if (transfer == EricBlue::State::Complete) EricBlue::reset();
-    else { blueMode = BlueMode::Controls; }
-    drawBlueExchangeWorkspace();
-  } else if (key == KEY_BACK) {
-    EricBlueBt::stop();
-    goBack();
-  }
-}
-
-#endif
 
 void openSelectedTile() {
   if (selectedTile == HomeTile::Shell) switchApp(AppId::Shell);
@@ -3604,6 +3752,7 @@ void openSelectedTile() {
   else if (selectedTile == HomeTile::Network) openNetworkWorkspace();
   else if (selectedTile == HomeTile::Weather) openWeatherWorkspace();
   else if (selectedTile == HomeTile::Tracks) switchApp(AppId::Tracks);
+  else if (selectedTile == HomeTile::Web) switchApp(AppId::Web);
   else switchApp(AppId::SystemInfo);
 }
 
@@ -3623,8 +3772,10 @@ void handleHomeKey(uint8_t key) {
 }
 
 void switchApp(AppId next) {
-  
-  
+  display.hideRollingBand();
+  // Every route off the settings page closes it here (the quick menu included),
+  // so save here too, not only on BACK.
+  if (activeApp == AppId::SystemInfo && systemSettingsOpen) EricSettings::save();
   if (activeApp == AppId::AudioPlayer && next != AppId::AudioPlayer) EricAudio::stop();
   if (activeApp == AppId::Radio && next != AppId::Radio) EricRadio::stop();
   if (activeApp == AppId::Network && next != AppId::Network && networkMode == NetworkMode::Transfer) {
@@ -3635,15 +3786,17 @@ void switchApp(AppId next) {
   
   
   if (activeApp == AppId::Weather && next != AppId::Weather) EricWeather::abort();
+  if (activeApp == AppId::Web && next != AppId::Web) stopBrowserFetch();
   
   if (next != activeApp) previousApp = activeApp;
   activeApp = next;
   if (next == AppId::Home) drawHome();
   else if (next == AppId::Shell) drawShell();
-  else if (next == AppId::SystemInfo) drawSystemInfo();
+  else if (next == AppId::SystemInfo) { systemSettingsOpen = false; drawSystemInfo(); }
   else if (next == AppId::Scratchpad) drawScratchpad();
   else if (next == AppId::Explorer) drawExplorer();
   else if (next == AppId::Tracks) drawTracksWorkspace();
+  else if (next == AppId::Web) drawBrowserWorkspace();
   else if (next == AppId::ImageViewer) {
     if (EricBmp::isOpen()) drawBmpViewer();
     else drawJpegViewer();
@@ -3727,6 +3880,19 @@ void weatherTenths(char *out, size_t outSize, int16_t tenths, char unit) {
 
 
 
+// Open-Meteo is always asked for Fahrenheit; Celsius is converted for display, so
+// switching units needs no new fetch. Saved as UNITS= in WEATHER.CFG.
+bool weatherCelsius = false;
+
+int16_t weatherDisplayTenths(int16_t tenthsF) {
+  if (!weatherCelsius) return tenthsF;
+  return static_cast<int16_t>(lroundf((tenthsF - 320) * 5.0f / 9.0f));
+}
+
+char weatherUnitLetter() {
+  return weatherCelsius ? 'C' : 'F';
+}
+
 void weatherWholeDegrees(char *out, size_t outSize, int16_t tenths) {
   const int magnitude = tenths < 0 ? -static_cast<int>(tenths) : static_cast<int>(tenths);
   
@@ -3737,10 +3903,11 @@ void weatherWholeDegrees(char *out, size_t outSize, int16_t tenths) {
 
 void weatherConfigBuffer(char *out, size_t outSize) {
   snprintf(out, outSize,
-           "NAME=%s\nREGION=%s\nCOUNTRY=%s\nLAT=%.4f\nLON=%.4f\n", weatherPlace.name,
+           "NAME=%s\nREGION=%s\nCOUNTRY=%s\nLAT=%.4f\nLON=%.4f\nUNITS=%c\n", weatherPlace.name,
            weatherPlace.region, weatherPlace.country,
            static_cast<double>(weatherPlace.latitude),
-           static_cast<double>(weatherPlace.longitude));
+           static_cast<double>(weatherPlace.longitude),
+           weatherUnitLetter());
 }
 
 
@@ -3769,6 +3936,7 @@ void loadWeatherPlace() {
     else if (strncmp(line, "COUNTRY=", 8) == 0) snprintf(weatherPlace.country, sizeof(weatherPlace.country), "%s", line + 8);
     else if (strncmp(line, "LAT=", 4) == 0) { latitude = atof(line + 4); sawLatitude = true; }
     else if (strncmp(line, "LON=", 4) == 0) { longitude = atof(line + 4); sawLongitude = true; }
+    else if (strncmp(line, "UNITS=", 6) == 0) weatherCelsius = line[6] == 'C' || line[6] == 'c';
     line = end != nullptr ? end + 1 : nullptr;
   }
   
@@ -3938,7 +4106,8 @@ void drawWeatherTile(uint8_t index, const WeatherDay &day, bool today) {
   constexpr int16_t tileWidth = 41;
   constexpr int16_t tileGap = 2;
   const int16_t x = SAFE_LEFT + 2 + static_cast<int16_t>(index) * (tileWidth + tileGap);
-  constexpr int16_t y = 176;
+  // Starts below the "NEXT 7 DAYS" label (y 170, 8 px tall); ends at 280, clear of the footer rule at 286.
+  constexpr int16_t y = 182;
   constexpr int16_t h = 98;
   display.fillRect(x, y, tileWidth, h, COLOR_SURFACE);
   
@@ -3958,8 +4127,8 @@ void drawWeatherTile(uint8_t index, const WeatherDay &day, bool today) {
   text(COLOR_MUTED, 1, x + 3, y + 20, tag);
 
   char high[6], low[6];
-  weatherWholeDegrees(high, sizeof(high), day.highF);
-  weatherWholeDegrees(low, sizeof(low), day.lowF);
+  weatherWholeDegrees(high, sizeof(high), weatherDisplayTenths(day.highF));
+  weatherWholeDegrees(low, sizeof(low), weatherDisplayTenths(day.lowF));
   text(COLOR_TEXT, 2, x + 3, y + 40, high);
   text(COLOR_MUTED, 1, x + 3, y + 62, low);
 
@@ -4010,14 +4179,14 @@ void drawWeatherNow() {
   
   drawRoundedPanel(SAFE_LEFT + 2, 58, 150, 108, COLOR_SURFACE, COLOR_ACCENT_DARK);
   char now[8];
-  weatherTenths(now, sizeof(now), report.now.temperatureF, 'F');
+  weatherTenths(now, sizeof(now), weatherDisplayTenths(report.now.temperatureF), weatherUnitLetter());
   text(COLOR_TEXT, 3, SAFE_LEFT + 12, 68, now);
   char label[30];
   clippedText(label, sizeof(label), weatherCodeLabel(report.now.code), 21);
   text(COLOR_ACCENT, 1, SAFE_LEFT + 12, 108, label);
   char line[20];
   if (report.now.feelsLikeF != report.now.temperatureF) {
-    weatherTenths(line, sizeof(line), report.now.feelsLikeF, 'F');
+    weatherTenths(line, sizeof(line), weatherDisplayTenths(report.now.feelsLikeF), weatherUnitLetter());
     char feels[20];
     snprintf(feels, sizeof(feels), "FEELS %s", line);
     text(COLOR_MUTED, 1, SAFE_LEFT + 12, 126, feels);
@@ -4033,7 +4202,8 @@ void drawWeatherNow() {
   clippedText(stampClipped, sizeof(stampClipped), stamp, 28);
   text(COLOR_MUTED, 1, 166, 64, stampClipped);
   text(COLOR_MUTED, 1, 166, 82, weatherCodeShort(report.now.code));
-  snprintf(line, sizeof(line), "WIND %u MPH", report.now.windMph);
+  if (weatherCelsius) snprintf(line, sizeof(line), "WIND %u KM/H", static_cast<unsigned>(lroundf(report.now.windMph * 1.609344f)));
+  else snprintf(line, sizeof(line), "WIND %u MPH", report.now.windMph);
   text(COLOR_MUTED, 1, 166, 100, line);
   char offset[16];
   weatherUtcOffsetLabel(offset, sizeof(offset), report.place.utcOffsetSeconds);
@@ -4057,7 +4227,7 @@ void drawWeatherNow() {
   for (uint8_t i = 0; i < report.dayCount && i < WEATHER_DAYS; ++i) {
     drawWeatherTile(i, report.days[i], i == 0);
   }
-  drawFooter("ENTER NEW CITY   F1 REFRESH   BACK DASHBOARD");
+  drawFooter("ENTER NEW CITY  F1 REFRESH  U C/F  BACK DASHBOARD");
 }
 
 void drawWeatherWorkspace() {
@@ -4249,6 +4419,12 @@ void handleWeatherKey(uint8_t key) {
     drawWeatherWorkspace();
     return;
   }
+  if (key == 'u' || key == 'U') {
+    weatherCelsius = !weatherCelsius;
+    saveWeatherPlace();
+    drawWeatherWorkspace();
+    return;
+  }
   if (key == KEY_ENTER || key == 0x0D || key == KEY_JOY_CENTER) {
     weatherMode = WeatherMode::Search;
     weatherQuery[0] = '\0';
@@ -4270,226 +4446,224 @@ char browserPage[BROWSER_PAGE_CAP] = "";
 size_t browserPageLen = 0;
 WiFiClient browserClient;
 uint32_t browserStartTime = 0;
+uint16_t browserScroll = 0;      // first page line shown
+uint16_t browserLineCount = 0;   // lines in the page, counted while drawing
+
+constexpr int16_t BROWSER_TEXT_LEFT = 16;
+constexpr int16_t BROWSER_TEXT_TOP = 62;
+constexpr int16_t BROWSER_LINE_H = 12;
+constexpr uint8_t BROWSER_ROWS = 18;            // 62 + 18 * 12 = 278, above the footer
+constexpr uint8_t BROWSER_COLUMNS = 48;         // 288-pixel panel, 6-pixel font
+
+// Lays the page out as text: tags are dropped, CR/LF break lines and long lines wrap.
+// Draws the rows from browserScroll on and counts every line, for scrolling.
+void drawBrowserPage() {
+  display.fillRect(BROWSER_TEXT_LEFT, BROWSER_TEXT_TOP, 288, BROWSER_ROWS * BROWSER_LINE_H, COLOR_BG);
+  size_t i = 0;
+  // Skip the HTTP response headers.
+  if (browserPageLen >= 4 && strncmp(browserPage, "HTTP", 4) == 0) {
+    while (i + 3 < browserPageLen && !(browserPage[i] == '\r' && browserPage[i+1] == '\n' && browserPage[i+2] == '\r' && browserPage[i+3] == '\n')) i++;
+    i = i + 3 < browserPageLen ? i + 4 : browserPageLen;
+  }
+  uint16_t line = 0;
+  uint8_t column = 0;
+  bool lineHasText = false;
+  display.setTextColor(COLOR_TEXT);
+  display.setTextSize(1);
+  auto newLine = [&]() {
+    // Collapse runs of empty lines, which HTML is full of once tags are gone.
+    if (lineHasText) { ++line; lineHasText = false; }
+    column = 0;
+  };
+  for (; i < browserPageLen; ++i) {
+    char ch = browserPage[i];
+    if (ch == '<') {
+      while (i < browserPageLen && browserPage[i] != '>') i++;
+      continue;
+    }
+    if (ch == '\n') { newLine(); continue; }
+    if (ch == '\r') { if (i + 1 < browserPageLen && browserPage[i+1] == '\n') ++i; newLine(); continue; }
+    if (ch == '\t') ch = ' ';
+    if (ch < 32 || ch > 126) continue;
+    if (ch == ' ' && column == 0) continue;     // no leading spaces
+    if (column >= BROWSER_COLUMNS) {
+      ++line;
+      column = 0;
+      if (ch == ' ') continue;
+    }
+    if (line >= browserScroll && line < browserScroll + BROWSER_ROWS) {
+      display.setCursor(BROWSER_TEXT_LEFT + column * 6, BROWSER_TEXT_TOP + (line - browserScroll) * BROWSER_LINE_H);
+      display.print(ch);
+    }
+    ++column;
+    lineHasText = true;
+  }
+  browserLineCount = line + (lineHasText ? 1 : 0);
+}
+
+void drawBrowserUrlBar() {
+  constexpr int16_t centerY = 150;
+  drawRoundedPanel(16, centerY - 18, 288, 36, COLOR_SURFACE, COLOR_ACCENT_DARK);
+  char bar[24] = {};
+  uint8_t start = 0;
+  if (browserUrlLength > 22) start = browserUrlLength - 22;
+  for (uint8_t i = 0; i < 22 && (start + i) < browserUrlLength; ++i) bar[i] = browserUrl[start + i];
+  text(COLOR_TEXT, 1, 26, centerY - 4, bar);
+  const int16_t cursorX = 26 + (browserUrlLength - start) * 6;
+  display.fillRect(cursorX, centerY - 6, 5, 12, COLOR_ACCENT);
+  display.fillRect(16, centerY + 36, 288, 10, COLOR_BG);
+  text(COLOR_MUTED, 1, 16, centerY + 36, browserStatus);
+}
 
 void drawBrowserWorkspace() {
   display.fillScreen(COLOR_BG);
-  drawTopBar("W.E.B", "BROWSER");
-  
+  drawTopBar("W.E.B.", "BROWSER");
   if (browserMode == BrowserMode::Search) {
-    const int centerY = 150;
-    text(COLOR_ACCENT, 1, 60, centerY - 40, "ENTER URL OR SEARCH");
-    drawRoundedPanel(16, centerY - 18, 288, 36, COLOR_SURFACE, COLOR_ACCENT_DARK);
-    char bar[24] = {};
-    uint8_t start = 0;
-    if (browserUrlLength > 22) start = browserUrlLength - 22;
-    for (uint8_t i = 0; i < 22 && (start + i) < browserUrlLength; ++i) bar[i] = browserUrl[start + i];
-    bar[23] = '\0';
-    text(COLOR_TEXT, 1, 26, centerY - 8, bar);
-    const int cursorX = 26 + ((browserUrlLength - start) * 6);
-    if ((millis() / 500) % 2 == 0) display.fillRect(cursorX, centerY - 12, 6, 24, COLOR_ACCENT);
-    text(COLOR_MUTED, 1, 16, centerY + 40, browserStatus);
-    text(COLOR_MUTED, 1, 16, 290, "ENTER GO  DEL ERASE  BACK HOME");
+    text(COLOR_ACCENT, 1, 16, 110, "ENTER A WEB ADDRESS (PLAIN HTTP ONLY)");
+    drawBrowserUrlBar();
+    drawFooter("ENTER GO  DEL ERASE  BACK HOME");
   } else if (browserMode == BrowserMode::Loading) {
-    text(COLOR_ACCENT, 1, 90, 150, "LOADING...");
-    text(COLOR_MUTED, 1, 16, 290, "BACK CANCEL");
-  } else if (browserMode == BrowserMode::Viewing) {
-    
-    display.fillRect(16, 90, 288, 192, COLOR_BG);
-    
-    int16_t y = 90;
-    size_t i = 0;
-    
-    if (strncmp(browserPage, "HTTP", 4) == 0) {
-      while (i < browserPageLen - 3 && !(browserPage[i] == '\r' && browserPage[i+1] == '\n' && browserPage[i+2] == '\r' && browserPage[i+3] == '\n')) i++;
-      if (i < browserPageLen - 3) i += 4;
-    }
-    while (i < browserPageLen && y < 280) {
-      if (browserPage[i] == '<') {
-        while (i < browserPageLen && browserPage[i] != '>') i++;
-        if (i < browserPageLen) i++;
-        continue;
-      }
-      if (browserPage[i] == '\\n') {
-        y += 12;
-        i++;
-        continue;
-      }
-      if (browserPage[i] == '\\r') {
-        if (i + 1 < browserPageLen && browserPage[i+1] == '\\n') i++;
-        y += 12;
-        i++;
-        continue;
-      }
-      if (browserPage[i] == '\\t') {
-        i++;
-        continue;
-      }
-      if (browserPage[i] >= 32 && browserPage[i] <= 126) {
-        display.setTextColor(COLOR_TEXT);
-        display.setTextSize(1);
-        display.setCursor(16, y);
-        char c[2] = {browserPage[i], '\0'};
-        display.print(c);
-      }
-      i++;
-    }
-    text(COLOR_MUTED, 1, 16, 290, "BACK HOME");
+    text(COLOR_ACCENT, 1, 16, 110, "LOADING...");
+    text(COLOR_MUTED, 1, 16, 130, browserStatus);
+    drawFooter("BACK CANCEL");
+  } else {
+    drawBrowserPage();
+    drawFooter("UP/DOWN SCROLL  BACK NEW ADDRESS");
   }
+}
+
+void stopBrowserFetch() {
+  if (browserClient.connected()) browserClient.stop();
+  browserMode = BrowserMode::Search;
+}
+
+void setBrowserStatus(const char *message) {
+  strncpy(browserStatus, message, sizeof(browserStatus) - 1);
+  browserStatus[sizeof(browserStatus) - 1] = '\0';
 }
 
 void startBrowserFetch() {
   if (browserUrlLength == 0) return;
+  if (strncmp(browserUrl, "https://", 8) == 0) {
+    // No TLS on this firmware: say so rather than sending plain HTTP to port 80.
+    setBrowserStatus("HTTPS IS NOT SUPPORTED - USE HTTP://");
+    drawBrowserUrlBar();
+    return;
+  }
+  if (WiFi.status() != WL_CONNECTED) {
+    setBrowserStatus("CONNECT W.I.F.I. FIRST");
+    drawBrowserUrlBar();
+    return;
+  }
+  // [http://]host[:port][/path]
+  const char *p = strncmp(browserUrl, "http://", 7) == 0 ? browserUrl + 7 : browserUrl;
+  char host[64] = "";
+  uint8_t hostLength = 0;
+  while (*p && *p != '/' && *p != ':' && hostLength < sizeof(host) - 1) host[hostLength++] = *p++;
+  host[hostLength] = '\0';
+  uint16_t port = 80;
+  if (*p == ':') {
+    port = static_cast<uint16_t>(strtoul(p + 1, nullptr, 10));
+    while (*p && *p != '/') ++p;
+  }
+  const char *path = *p == '/' ? p : "/";
+  if (hostLength == 0 || port == 0) {
+    setBrowserStatus("THAT ADDRESS LOOKS WRONG");
+    drawBrowserUrlBar();
+    return;
+  }
+
   browserMode = BrowserMode::Loading;
   browserPageLen = 0;
   browserPage[0] = '\0';
-  snprintf(browserStatus, sizeof(browserStatus), "CONNECTING...");
+  browserScroll = 0;
+  snprintf(browserStatus, sizeof(browserStatus), "CONNECTING TO %s", host);
   drawBrowserWorkspace();
-  
-  char url[128] = {0};
-  if (strncmp(browserUrl, "http://", 7) == 0 || strncmp(browserUrl, "https://", 8) == 0) {
-    strncpy(url, browserUrl, 127);
-    url[127] = '\0';
-  } else {
-    strcpy(url, "http://");
-    strncat(url, browserUrl, 120);
-  }
-  
-  char host[64] = "";
-  const char *p = strstr(url, "://");
-  if (p) p += 3;
-  else p = url;
-  int hi = 0;
-  while (*p && *p != '/' && *p != ':' && hi < 63) {
-    if ((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') || *p == '.' || *p == '-') {
-      host[hi++] = *p;
-    } else break;
-    p++;
-  }
-  host[hi] = '\0';
-  
-  snprintf(browserStatus, sizeof(browserStatus), "CONNECTING %s", host);
-  drawBrowserWorkspace();
-  
-  if (WiFi.status() == WL_CONNECTED && browserClient.connect(host, 80)) {
-    snprintf(browserStatus, sizeof(browserStatus), "GETTING...");
-    drawBrowserWorkspace();
-    browserClient.print("GET ");
-    const char *pathStart = strchr(strstr(url, "://") ? strstr(url, "://") + 3 : url, '/');
-    if (pathStart) browserClient.print(pathStart);
-    else browserClient.print("/");
-    browserClient.print(" HTTP/1.0\r\nHost: ");
-    browserClient.print(host);
-    browserClient.print("\r\nUser-Agent: E.R.I.C-Pico/1.0\r\nConnection: close\r\n\r\n");
-    browserStartTime = millis();
-    browserMode = BrowserMode::Loading;
-  } else {
-    snprintf(browserStatus, sizeof(browserStatus), "CONNECTION FAILED");
+  if (!browserClient.connect(host, port)) {
     browserMode = BrowserMode::Search;
+    setBrowserStatus("CONNECTION FAILED");
     drawBrowserWorkspace();
+    return;
   }
+  browserClient.print("GET ");
+  browserClient.print(path);
+  browserClient.print(" HTTP/1.0\r\nHost: ");
+  browserClient.print(host);
+  browserClient.print("\r\nUser-Agent: E.R.I.C-Pico/1.0\r\nConnection: close\r\n\r\n");
+  browserStartTime = millis();
+}
+
+void finishBrowserFetch() {
+  browserClient.stop();
+  browserMode = BrowserMode::Viewing;
+  setBrowserStatus("ENTER A URL");
+  drawBrowserWorkspace();
 }
 
 void serviceBrowser() {
-  if (browserMode == BrowserMode::Loading) {
-    if (browserClient.connected()) {
-      while (browserClient.available() && browserPageLen < BROWSER_PAGE_CAP - 1) {
-        int c = browserClient.read();
-        if (c < 0) break;
-        browserPage[browserPageLen++] = (char)c;
-      }
-      browserPage[browserPageLen] = '\0';
-      if (millis() - browserStartTime > 8000) {
-        browserClient.stop();
-        browserMode = BrowserMode::Viewing;
-        drawBrowserWorkspace();
-      }
-    } else {
-      while (browserClient.available() && browserPageLen < BROWSER_PAGE_CAP - 1) {
-        int c = browserClient.read();
-        if (c < 0) break;
-        browserPage[browserPageLen++] = (char)c;
-      }
-      browserPage[browserPageLen] = '\0';
-      if (browserPageLen > 0 || millis() - browserStartTime > 2000) {
-        browserClient.stop();
-        browserMode = BrowserMode::Viewing;
-        drawBrowserWorkspace();
-      }
-    }
+  if (browserMode != BrowserMode::Loading || activeApp != AppId::Web) return;
+  while (browserClient.available() && browserPageLen < BROWSER_PAGE_CAP - 1) {
+    const int c = browserClient.read();
+    if (c < 0) break;
+    browserPage[browserPageLen++] = static_cast<char>(c);
+  }
+  browserPage[browserPageLen] = '\0';
+  // Done when the server closes, the buffer is full, or after 8 s.
+  if (browserPageLen >= BROWSER_PAGE_CAP - 1 || millis() - browserStartTime > 8000UL ||
+      (!browserClient.connected() && !browserClient.available())) {
+    finishBrowserFetch();
   }
 }
 
 void handleBrowserKey(uint8_t key) {
   if (key == KEY_BACK) {
-    if (browserMode == BrowserMode::Viewing || browserMode == BrowserMode::Loading) {
-      if (browserClient.connected()) browserClient.stop();
-      browserMode = BrowserMode::Search;
-      browserPageLen = 0;
-      browserPage[0] = '\0';
-      snprintf(browserStatus, sizeof(browserStatus), "ENTER A URL");
-      
-      display.fillRect(16, 132, 288, 36, COLOR_BG);
-      drawRoundedPanel(16, 130, 288, 36, COLOR_SURFACE, COLOR_ACCENT_DARK);
-      char bar[24] = {};
-      uint8_t start = 0;
-      if (browserUrlLength > 22) start = browserUrlLength - 22;
-      for (uint8_t i = 0; i < 22 && (start + i) < browserUrlLength; ++i) bar[i] = browserUrl[start + i];
-      bar[23] = '\0';
-      text(COLOR_TEXT, 1, 26, 134, bar);
-      text(COLOR_MUTED, 1, 16, 172, browserStatus);
-      text(COLOR_MUTED, 1, 16, 290, "ENTER GO  DEL ERASE  BACK HOME");
-      return;
-    }
-    switchApp(AppId::Home);
+    if (browserMode == BrowserMode::Search) { goBack(); return; }
+    stopBrowserFetch();
+    browserPageLen = 0;
+    browserPage[0] = '\0';
+    setBrowserStatus("ENTER A URL");
+    drawBrowserWorkspace();
+    return;
+  }
+  if (browserMode == BrowserMode::Viewing) {
+    const uint16_t previous = browserScroll;
+    const uint16_t lastTop = browserLineCount > BROWSER_ROWS ? browserLineCount - BROWSER_ROWS : 0;
+    if ((key == KEY_UP || key == KEY_JOY_UP) && browserScroll > 0) --browserScroll;
+    else if ((key == KEY_DOWN || key == KEY_JOY_DOWN) && browserScroll < lastTop) ++browserScroll;
+    else if (key == KEY_LEFT || key == KEY_JOY_LEFT) browserScroll = browserScroll > BROWSER_ROWS ? browserScroll - BROWSER_ROWS : 0;
+    else if (key == KEY_RIGHT || key == KEY_JOY_RIGHT) browserScroll = browserScroll + BROWSER_ROWS < lastTop ? browserScroll + BROWSER_ROWS : lastTop;
+    if (browserScroll != previous) drawBrowserPage();
     return;
   }
   if (browserMode != BrowserMode::Search) return;
   if (key == KEY_DELETE || key == 0x08 || key == 0x7F) {
-    if (browserUrlLength > 0) {
-      --browserUrlLength;
-      browserUrl[browserUrlLength] = '\0';
-      
-      display.fillRect(16, 132, 288, 36, COLOR_BG);
-      drawRoundedPanel(16, 130, 288, 36, COLOR_SURFACE, COLOR_ACCENT_DARK);
-      char bar[24] = {};
-      uint8_t start = 0;
-      if (browserUrlLength > 22) start = browserUrlLength - 22;
-      for (uint8_t i = 0; i < 22 && (start + i) < browserUrlLength; ++i) bar[i] = browserUrl[start + i];
-      bar[23] = '\0';
-      text(COLOR_TEXT, 1, 26, 134, bar);
-      text(COLOR_MUTED, 1, 16, 172, browserStatus);
-      text(COLOR_MUTED, 1, 16, 290, "ENTER GO  DEL ERASE  BACK HOME");
-    }
+    if (browserUrlLength > 0) browserUrl[--browserUrlLength] = '\0';
+    drawBrowserUrlBar();
     return;
   }
   if (key == KEY_ENTER || key == 0x0D || key == KEY_JOY_CENTER) {
     if (browserUrlLength == 0) {
-      snprintf(browserStatus, sizeof(browserStatus), "ENTER A URL");
-      text(COLOR_MUTED, 1, 16, 172, browserStatus);
+      setBrowserStatus("ENTER A URL");
+      drawBrowserUrlBar();
       return;
     }
     startBrowserFetch();
     return;
   }
-  if ((key >= 32 && key <= 126) && browserUrlLength < BROWSER_URL_LEN) {
+  if (key >= 32 && key <= 126 && browserUrlLength < BROWSER_URL_LEN) {
     browserUrl[browserUrlLength++] = static_cast<char>(key);
     browserUrl[browserUrlLength] = '\0';
-    
-    display.fillRect(16, 132, 288, 36, COLOR_BG);
-    drawRoundedPanel(16, 130, 288, 36, COLOR_SURFACE, COLOR_ACCENT_DARK);
-    char bar[24] = {};
-    uint8_t start = 0;
-    if (browserUrlLength > 22) start = browserUrlLength - 22;
-    for (uint8_t i = 0; i < 22 && (start + i) < browserUrlLength; ++i) bar[i] = browserUrl[start + i];
-    bar[23] = '\0';
-    text(COLOR_TEXT, 1, 26, 134, bar);
-    text(COLOR_MUTED, 1, 16, 172, browserStatus);
-    text(COLOR_MUTED, 1, 16, 290, "ENTER GO  DEL ERASE  BACK HOME");
-    return;
+    drawBrowserUrlBar();
   }
 }
 
+// Whether SETTINGS.CFG has been read from a mounted card. A card that mounts
+// after boot is picked up in loop().
+bool settingsReadFromCard = false;
+
 void setup() {
+  // Before anything can reset the watchdog scratch registers or the reason bits.
+  EricDiagnostics::captureReset();
   
   
   
@@ -4513,17 +4687,58 @@ void setup() {
   display.invertDisplay(true);
   display.setRotation(0);
   display.setTextWrap(false);
+  // Find out once whether the panel can be read back (the rolling scanline needs it).
+  display.attachReadback(LCD_DC, LCD_CS, spi1);
+  display.selfTest();
   
   sdReady = EricStorage::begin();
+  // Work out the keyboard controller's firmware before any settings touch it.
+  EricBoard::begin();
+  // Needs Wire1 (keyboard controller) for the backlights; volume applies to the
+  // audio outputs whenever they are set up.
+  EricSettings::load();
+  EricDiagnostics::begin(sdReady);
+  settingsReadFromCard = EricStorage::isReady();
+  applyScreenColour();
   EricAudio::begin();
   EricRadio::begin();
   EricGameBoy::begin(&display);
   loadNote();
+  // Start on the first saved network now so it can associate behind the boot screen.
+  EricWifiConfig::load();
+  savedNetworksRead = EricStorage::isReady();
+  startAutoJoin(0);
   drawBootScreen();
+  // Again after the boot screen's pause, in case the keyboard controller was still
+  // starting up (and set its own levels) when the first attempt went out.
+  EricSettings::applyAll();
   switchApp(AppId::Home);
 }
 
 void loop() {
+  {
+    // No heartbeat writes while G.A.M.E. streams its ROM from core 1, or while
+    // S.O.U.N.D. is reading an MP3 from the card (the write would stall it).
+    const bool cardBusy = activeApp == AppId::GameBoy || (activeApp == AppId::AudioPlayer && EricAudio::isPlaying());
+    const uint8_t app = static_cast<uint8_t>(activeApp);
+    EricDiagnostics::service(app < sizeof(APP_LOG_NAMES) / sizeof(APP_LOG_NAMES[0]) ? APP_LOG_NAMES[app] : "?", sdReady && !cardBusy);
+  }
+  if (!savedNetworksRead && EricStorage::isReady()) {
+    // The card mounted after boot: read the saved networks now and, unless a
+    // network or the phone-transfer hotspot is already in use, try them.
+    savedNetworksRead = true;
+    EricWifiConfig::load();
+    if (WiFi.status() != WL_CONNECTED && !networkJoinPending && !EricTransfer::hotspotUp()) startAutoJoin(0);
+  }
+  if (!settingsReadFromCard && EricStorage::isReady()) {
+    settingsReadFromCard = true;
+    const uint8_t colourBefore = EricSettings::current().colour;
+    EricSettings::load();
+    EricSettings::applyAll();
+    applyScreenColour();
+    if (activeApp == AppId::SystemInfo && systemSettingsOpen) drawSettings();
+    else if (activeApp == AppId::Home && EricSettings::current().colour != colourBefore) switchApp(AppId::Home);
+  }
   
   
   if (activeApp == AppId::AudioPlayer) EricAudio::pump();
@@ -4536,6 +4751,8 @@ void loop() {
     if (currentRadioState != lastRadioState) {
       lastRadioState = currentRadioState;
       drawRadioWorkspace();
+    } else if (currentRadioState == EricRadio::State::Playing && EricRadio::nowPlayingVersion() != lastRadioTitleVersion) {
+      drawRadioNowPlaying();
     }
   }
   
@@ -4564,9 +4781,21 @@ void loop() {
       updateTransferStatusLines();
     }
   }
+  EricClock::service(sdReady);
+  // The Game Boy streams its ROM from the card, so the card is never remounted
+  // while that app is open; a change is picked up on the way out.
   if (activeApp != AppId::GameBoy) {
     serviceWirelessStatusIcon();
+    serviceStorageStatus();
+    serviceBatteryStatus();
+    // T.R.A.C.K.S. draws its own header without the top bar.
+    if (activeApp != AppId::Tracks) serviceClockStatus();
   }
+  servicePower(emulating);
+  EricSounds::service();
+  // The Game Boy draws straight to the panel, so no band there (or while dimmed).
+  if (EricSettings::current().rollScan && !screenDimmed && activeApp != AppId::GameBoy) display.serviceRollingBand(COLOR_GLOW);
+  else display.hideRollingBand();
   
   
   runGameFrame();
@@ -4607,6 +4836,14 @@ void loop() {
   lastKeyCode = key;
   lastKeyAt = now;
   keyboardAwaitingRelease = true;
+  lastKeyActivityAt = now;
+  if (!(activeApp == AppId::GameBoy && gameMode == GameMode::Playing)) EricSounds::click();
+  // The key that wakes a dimmed screen only wakes it.
+  if (screenDimmed) {
+    screenDimmed = false;
+    EricSettings::setDimmed(false);
+    return;
+  }
   
   
   if (activeApp == AppId::Scratchpad && scratchpadModal != ScratchpadModal::None) {
@@ -4704,6 +4941,10 @@ void loop() {
     handleTracksKey(key);
     return;
   }
+  if (activeApp == AppId::Web) {
+    handleBrowserKey(key);
+    return;
+  }
   
   if (activeApp == AppId::Radio) {
     handleRadioKey(key);
@@ -4715,6 +4956,10 @@ void loop() {
   }
   if (activeApp == AppId::GameBoy) {
     handleGameKey(key);
+    return;
+  }
+  if (activeApp == AppId::SystemInfo) {
+    handleSystemKey(key);
     return;
   }
   

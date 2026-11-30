@@ -34,6 +34,10 @@ void yieldDisplayToSystem();
 void setButtons(uint8_t pressedMask, uint32_t holdMs);
 void setPaused(bool paused);
 void stop();
+// The four shades, darkest first, as RGB565.
+void setShades(uint16_t darkest, uint16_t dark, uint16_t light, uint16_t lightest);
+// Brightness of the odd screen rows out of 256, for CRT scanlines; 0 = off.
+void setScanlines(uint16_t level);
 bool isRunning();
 const char *title();
 const char *romPath();

@@ -5,8 +5,14 @@
 #include "storage.h"
 
 namespace {
-constexpr char AP_NAME[] = "ERIC-Files";
-constexpr char AP_PASSWORD[] = "eosfiles";
+constexpr char AP_DEFAULT_NAME[] = "ERIC-Files";
+constexpr char AP_DEFAULT_PASSWORD[] = "eosfiles";
+constexpr char AP_CONFIG_PATH[] = "/ERIC/HOTSPOT.CFG";
+constexpr size_t AP_NAME_MAX = 32;
+constexpr size_t AP_PASSWORD_MIN = 8;   // WPA2 requires 8..63 characters
+constexpr size_t AP_PASSWORD_MAX = 63;
+char apName[AP_NAME_MAX + 1] = "ERIC-Files";
+char apPassword[AP_PASSWORD_MAX + 1] = "eosfiles";
 constexpr uint16_t HTTP_PORT = 80;
 constexpr size_t LINE_CAPACITY = 160;
 constexpr size_t NAME_CAPACITY = 96;
@@ -746,7 +752,65 @@ bool beginUpload(const char *request, uint32_t length) {
 }
 }
 
+// Hotspot name and password come from /ERIC/HOTSPOT.CFG:
+//   SSID=ERIC-Files
+//   PASSWORD=eosfiles
+// A missing or invalid value falls back to the default above. The hotspot is always
+// WPA2, so a password must be 8..63 printable characters. When the file does not
+// exist a copy holding the defaults is written, so it can be found and edited.
+namespace {
+bool printableLength(const char *value, size_t minLength, size_t maxLength) {
+  size_t length = 0;
+  for (; value[length]; ++length) {
+    if (value[length] < 32 || value[length] > 126) return false;
+  }
+  return length >= minLength && length <= maxLength;
+}
+
+void writeDefaultHotspotConfig() {
+  if (!SD.exists("/ERIC") && !SD.mkdir("/ERIC")) return;
+  File file = SD.open(AP_CONFIG_PATH, FILE_WRITE);
+  if (!file) return;
+  file.print("# E.R.I.C. phone transfer hotspot. PASSWORD must be 8-63 characters.\n");
+  file.print("SSID=");
+  file.print(AP_DEFAULT_NAME);
+  file.print("\nPASSWORD=");
+  file.print(AP_DEFAULT_PASSWORD);
+  file.print("\n");
+  file.close();
+}
+
+void loadHotspotConfig() {
+  strncpy(apName, AP_DEFAULT_NAME, sizeof(apName));
+  strncpy(apPassword, AP_DEFAULT_PASSWORD, sizeof(apPassword));
+  if (!EricStorage::isReady()) return;
+  if (!SD.exists(AP_CONFIG_PATH)) { writeDefaultHotspotConfig(); return; }
+  File file = SD.open(AP_CONFIG_PATH, FILE_READ);
+  if (!file) return;
+  char line[96];
+  while (file.available()) {
+    size_t length = 0;
+    while (file.available()) {
+      const int value = file.read();
+      if (value < 0 || value == '\n') break;
+      if (length + 1 < sizeof(line)) line[length++] = static_cast<char>(value);
+    }
+    while (length && line[length - 1] == '\r') --length;
+    line[length] = '\0';
+    if (strncasecmp(line, "SSID=", 5) == 0) {
+      if (printableLength(line + 5, 1, AP_NAME_MAX)) strncpy(apName, line + 5, sizeof(apName));
+    } else if (strncasecmp(line, "PASSWORD=", 9) == 0) {
+      if (printableLength(line + 9, AP_PASSWORD_MIN, AP_PASSWORD_MAX)) strncpy(apPassword, line + 9, sizeof(apPassword));
+    }
+  }
+  file.close();
+}
+}
+
 namespace EricTransfer {
+const char *hotspotName() { return apName; }
+const char *hotspotPassword() { return apPassword; }
+
 bool start() {
   
   
@@ -755,8 +819,11 @@ bool start() {
   if (!apUp) {
     
     
+    // Read only when the hotspot is coming up, so the screen always shows the
+    // credentials the running hotspot is actually using.
+    loadHotspotConfig();
     WiFi.mode(WIFI_AP_STA);
-    if (!WiFi.beginAP(AP_NAME, AP_PASSWORD)) { transferState = State::Error; setMessage("HOTSPOT DID NOT START"); return false; }
+    if (!WiFi.beginAP(apName, apPassword)) { transferState = State::Error; setMessage("HOTSPOT DID NOT START"); return false; }
     apUp = true;
     const String ip = WiFi.softAPIP().toString();
     strncpy(transferIp, ip.c_str(), sizeof(transferIp) - 1);

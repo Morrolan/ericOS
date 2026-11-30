@@ -111,12 +111,19 @@ uint32_t identity = 0;
 
 
 
-const uint32_t scaledPairWords[4] = {
-  0x00000000UL, 
-  0x80018001UL, 
-  0xE003E003UL, 
-  0xE007E007UL  
+// Two output pixels per word, each byte-swapped RGB565 for the panel; the four
+// Game Boy shades, darkest first. setShades() follows the screen colour setting.
+uint32_t scaledPairWords[4] = {
+  0x00000000UL,
+  0x80018001UL,
+  0xE003E003UL,
+  0xE007E007UL
 };
+// The same shades for the second (odd) row of each doubled line when scanlines
+// are on, and their brightness out of 256 (0 = off).
+uint32_t scaledPairWordsDark[4] = {};
+uint16_t scanlineLevel = 0;
+uint16_t shadeColours[4] = {0x0000, 0x0180, 0x03E0, 0x07E0};
 
 
 
@@ -237,8 +244,13 @@ void packScaledBand(const uint8_t *source, uint8_t sourceY, uint8_t sourceRows) 
       firstOutputRow[x] = scaledPairWords[line[x] & 0x03];
     }
     destination += OUTPUT_ROW_BYTES;
-    
-    memcpy(destination, firstOutputRow, OUTPUT_ROW_BYTES);
+    // The doubled row lands on an odd screen line (LCD_Y is even): darker for scanlines.
+    if (scanlineLevel) {
+      uint32_t *secondOutputRow = reinterpret_cast<uint32_t *>(destination);
+      for (uint8_t x = 0; x < GB_W; ++x) secondOutputRow[x] = scaledPairWordsDark[line[x] & 0x03];
+    } else {
+      memcpy(destination, firstOutputRow, OUTPUT_ROW_BYTES);
+    }
     destination += OUTPUT_ROW_BYTES;
   }
 }
@@ -556,6 +568,35 @@ void setButtons(uint8_t pressed, uint32_t holdMs) {
 void setPaused(bool value) {
   paused = value;
   if (value) { requestedButtons = 0; buttonHoldUntil = 0; }
+}
+
+uint32_t pairWord(uint16_t colour) {
+  const uint32_t swapped = static_cast<uint16_t>((colour >> 8) | (colour << 8));
+  return swapped | (swapped << 16);
+}
+
+void rebuildShadeWords() {
+  for (uint8_t i = 0; i < 4; ++i) {
+    const uint16_t c = shadeColours[i];
+    scaledPairWords[i] = pairWord(c);
+    const uint16_t r = ((c >> 11) * scanlineLevel) >> 8;
+    const uint16_t g = (((c >> 5) & 0x3F) * scanlineLevel) >> 8;
+    const uint16_t b = ((c & 0x1F) * scanlineLevel) >> 8;
+    scaledPairWordsDark[i] = pairWord(static_cast<uint16_t>((r << 11) | (g << 5) | b));
+  }
+}
+
+void setShades(uint16_t darkest, uint16_t dark, uint16_t light, uint16_t lightest) {
+  shadeColours[0] = darkest;
+  shadeColours[1] = dark;
+  shadeColours[2] = light;
+  shadeColours[3] = lightest;
+  rebuildShadeWords();
+}
+
+void setScanlines(uint16_t level) {
+  scanlineLevel = level >= 256 ? 0 : level;
+  rebuildShadeWords();
 }
 
 void stop() {
