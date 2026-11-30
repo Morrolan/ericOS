@@ -5,15 +5,21 @@
 #include <ctype.h>
 #include <string.h>
 #include "eric_config.h"
+#include "diagnostics.h"
 
 namespace {
 constexpr char Host[] = "api.github.com";
-constexpr uint32_t TimeoutMs = 6000;   // each for connecting and reading: under the 16 s watchdog
+constexpr uint32_t TimeoutMs = 6000;   // each for the TLS handshake and for reading
 // GitHub sends full 16 KB TLS records, so the receive buffer must hold one.
 constexpr int TlsRecvBytes = 16384 + 325;
 constexpr int TlsXmitBytes = 512;
 // The tag comes early in the reply; give up rather than read a whole release body.
 constexpr size_t MaxBodyBytes = 32768;
+
+// The check blocks the main loop, so keep the optional watchdog fed while waiting.
+void feedWatchdog() {
+  if (EricDiagnostics::watchdogEnabled()) rp2040.wdt_reset();
+}
 
 EricUpdate::Result lastResult = EricUpdate::Result::NotChecked;
 char tag[16] = "";
@@ -43,6 +49,7 @@ bool parseVersion(const char *text, int out[3]) {
 int nextByte(WiFiClient &client, uint32_t started) {
   while (!client.available()) {
     if (!client.connected() || millis() - started > TimeoutMs) return -1;
+    feedWatchdog();
     delay(2);
   }
   return client.read();
@@ -101,6 +108,7 @@ Result check() {
   client.setBufferSizes(TlsRecvBytes, TlsXmitBytes);
   client.setTimeout(TimeoutMs);
   BearSSL::WiFiClientSecure::setTLSConnectTimeout(TimeoutMs);
+  feedWatchdog();
   if (!client.connect(Host, 443)) {
     return fail(client.getLastSSLError() == -1000 ? "NOT ENOUGH MEMORY" : "COULD NOT REACH GITHUB");
   }

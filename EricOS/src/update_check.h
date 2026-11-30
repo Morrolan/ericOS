@@ -8,7 +8,8 @@
 namespace EricUpdate {
 enum class Result : uint8_t { NotChecked, UpToDate, Newer, Failed };
 
-// Blocks for up to about twelve seconds (Wi-Fi must be connected). The outcome stays
+// Blocks for a few seconds, at most about fifteen (Wi-Fi must be connected); the
+// optional watchdog is fed meanwhile. The outcome stays
 // available from the functions below until the next check.
 Result check();
 Result result();
