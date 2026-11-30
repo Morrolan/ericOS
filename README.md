@@ -167,8 +167,11 @@ fit are skipped, and the radio screen says how many.
 ## Clock
 
 Once Wi-Fi is connected, the status bar shows the time, set over NTP. It shows UTC
-until you set your time zone in `/ERIC/CLOCK.CFG` (created the first time the card is
-read) as a POSIX TZ string, which carries the daylight-saving rules:
+until you choose a time zone: on the settings page (TIME ZONE, from 25 places west to
+east, and CLOCK for 12- or 24-hour time), or in `/ERIC/CLOCK.CFG` (created the first
+time the card is read) as a POSIX TZ string, which carries the daylight-saving rules.
+A zone written by hand that isn't in the list shows as CUSTOM, and is kept unless you
+pick another:
 
 ```
 TZ=GMT0BST,M3.5.0/1,M10.5.0
@@ -182,7 +185,9 @@ next boot.
 
 **S.Y.S.T.E.M.** → ENTER opens the settings: screen brightness, keyboard light, volume and
 how long the screen waits before dimming (1, 2, 5, 10 or 30 minutes, or never), the
-screen colour, CRT scanlines, the start-up sound and key clicks. The page scrolls; arrows at the right show more rows. The battery level is shown there too. BACK saves them to `/ERIC/SETTINGS.CFG`:
+screen colour, CRT scanlines, the start-up sound, key clicks, the time zone and 12- or
+24-hour clock. The page scrolls; arrows at the right show more rows. The battery level is
+shown there too. BACK saves them to `/ERIC/SETTINGS.CFG` (the clock to `/ERIC/CLOCK.CFG`):
 
 ```
 BRIGHTNESS=6
