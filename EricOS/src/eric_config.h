@@ -5,6 +5,11 @@
 
 
 namespace EricConfig {
+// This firmware's version, shown on the boot screen and in S.Y.S.T.E.M.
+constexpr char FirmwareVersion[] = "1.7";
+// GitHub repository (owner/name) whose releases S.Y.S.T.E.M. checks for updates.
+constexpr char UpdateRepo[] = "Morrolan/ericOS";
+
 constexpr uint8_t KbdSda = 6;
 constexpr uint8_t KbdScl = 7;
 constexpr uint8_t KbdAddress = 0x1F;

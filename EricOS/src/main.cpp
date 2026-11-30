@@ -14,6 +14,7 @@
 #include "audio_player.h"
 #include "radio_player.h"
 #include "status_clock.h"
+#include "update_check.h"
 #include "gameboy.h"
 #include "bmp_viewer.h"
 #include "jpeg_viewer.h"
@@ -690,7 +691,9 @@ void drawBootScreen() {
   
   text(COLOR_TEXT, 1, 82, 174, "E.R.I.C by DeLaCruz Systems");
   
-  text(COLOR_MUTED, 1, 148, 190, "v1.7");
+  char bootVersion[12];
+  snprintf(bootVersion, sizeof(bootVersion), "v%s", EricConfig::FirmwareVersion);
+  text(COLOR_MUTED, 1, 160 - static_cast<int16_t>(strlen(bootVersion)) * 3, 190, bootVersion);
   text(COLOR_MUTED, 1, 112, 232, "INITIALIZING...");
   
   // The start-up chirp plays during the pause.
@@ -1042,18 +1045,42 @@ void drawShell() {
   drawPrompt();
 }
 
+// Third line of the S.Y.S.T.E.M. panel: the firmware version, and what the last
+// update check found. 46 characters fit.
+void drawUpdateStatus(bool checking) {
+  display.fillRect(18, 96, 284, 10, COLOR_SURFACE);
+  char line[47];
+  uint16_t colour = COLOR_MUTED;
+  const EricUpdate::Result result = EricUpdate::result();
+  if (checking) {
+    snprintf(line, sizeof(line), "ERICOS v%s // CHECKING GITHUB...", EricConfig::FirmwareVersion);
+  } else if (result == EricUpdate::Result::Newer) {
+    snprintf(line, sizeof(line), "%s OUT: %s", EricUpdate::latestTag(), EricUpdate::releasesPage());
+    colour = COLOR_ACCENT;
+  } else if (result == EricUpdate::Result::UpToDate) {
+    snprintf(line, sizeof(line), "ERICOS v%s // UP TO DATE", EricConfig::FirmwareVersion);
+  } else if (result == EricUpdate::Result::Failed) {
+    snprintf(line, sizeof(line), "v%s // %s", EricConfig::FirmwareVersion, EricUpdate::failure());
+    colour = COLOR_TEXT;
+  } else {
+    snprintf(line, sizeof(line), "ERICOS v%s // U CHECKS FOR UPDATES", EricConfig::FirmwareVersion);
+  }
+  text(colour, 1, 25, 98, line);
+}
+
 void drawSystemInfo() {
   display.fillScreen(COLOR_BG);
   drawTopBar("S.Y.S.T.E.M.", "");
   drawRoundedPanel(12, 66, 296, 43, COLOR_SURFACE, COLOR_GREEN);
-  text(COLOR_GREEN, 1, 25, 78, "SYSTEM READY");
+  text(COLOR_GREEN, 1, 25, 74, "SYSTEM READY");
   char diag[52];
   snprintf(diag, sizeof(diag), "LAST RESET: %s%s", EricDiagnostics::resetReasonName(), EricDiagnostics::watchdogEnabled() ? "  WDT" : "");
-  text(COLOR_MUTED, 1, 120, 78, diag);
+  text(COLOR_MUTED, 1, 120, 74, diag);
   char uptime[16];
   EricDiagnostics::formatUptime(EricDiagnostics::uptimeSeconds(), uptime, sizeof(uptime));
   snprintf(diag, sizeof(diag), "UP %s  HEAP %dK  MIN %dK", uptime, EricDiagnostics::freeHeap() / 1024, EricDiagnostics::minFreeHeap() / 1024);
-  text(COLOR_TEXT, 1, 25, 94, diag);
+  text(COLOR_TEXT, 1, 25, 86, diag);
+  drawUpdateStatus(false);
 
   
   
@@ -1063,7 +1090,9 @@ void drawSystemInfo() {
 
   text(COLOR_TEXT, 1, 20, 144, "CORE HARDWARE:  E.R.I.C.");
   text(COLOR_MUTED, 1, 20, 155, "[ Embedded RP2350 Interactive Computer ]");
-  text(COLOR_TEXT, 1, 20, 166, "OPERATING SYS:  S.Y.S.T.E.M. v1.7");
+  char system[40];
+  snprintf(system, sizeof(system), "OPERATING SYS:  S.Y.S.T.E.M. v%s", EricConfig::FirmwareVersion);
+  text(COLOR_TEXT, 1, 20, 166, system);
   text(COLOR_MUTED, 1, 20, 177, "[ Super Young System That Electronically Manages ]");
   text(COLOR_TEXT, 1, 20, 188, "COMMAND SHELL:  S.H.E.L.L.");
   text(COLOR_MUTED, 1, 20, 199, "[ Somehow Handling Every Line Literally ]");
@@ -1075,7 +1104,7 @@ void drawSystemInfo() {
   text(COLOR_TEXT, 1, 20, 265, "SCRATCHPAD:     M.E.M.O.");
   text(COLOR_MUTED, 1, 20, 276, "[ Mistakes Eventually Manifest Otherwise ]");
   display.drawFastHLine(SAFE_LEFT, 284, SAFE_WIDTH, COLOR_ACCENT_DARK);
-  drawFooter("ENTER SETTINGS  BACK RETURN  ESC MENU");
+  drawFooter("ENTER SETTINGS  U UPDATES  BACK RETURN");
 }
 
 constexpr int16_t SETTINGS_ROW_Y = 80;
@@ -1201,6 +1230,11 @@ void handleSystemKey(uint8_t key) {
       settingsSelection = 0;
       settingsScroll = 0;
       drawSettings();
+    } else if (key == 'u' || key == 'U') {
+      // Say so first: the check holds the screen for a few seconds.
+      drawUpdateStatus(true);
+      EricUpdate::check();
+      drawUpdateStatus(false);
     } else if (key == KEY_BACK) {
       goBack();
     }
