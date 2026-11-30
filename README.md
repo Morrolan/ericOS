@@ -66,7 +66,9 @@ under [Building from source](#building-from-source).
 - **R.A.D.I.O.** — internet radio; 20 built-in stations, editable in `/ERIC/RADIO.CFG`.
   Shows the current song when the station sends one. Connects over plain HTTP by design.
 - **F.I.L.E.S.** — browse the SD card, open images and text files.
-- **G.A.M.E.** — Game Boy cartridge emulation with a Quick Menu overlay.
+- **G.A.M.E.** — Game Boy cartridge emulation with a Quick Menu overlay. Battery saves go to
+  `/ERIC/SAVES/` a couple of seconds after the game saves, as well as on exit, so a flat
+  battery or a reset doesn't lose progress.
 - **S.T.O.R.M.** — *Standard Temperature & Overcast Radar Module*. City lookup and a
   seven-day forecast using the keyless Open-Meteo endpoints. A real clock is required for
   certificate validation, so the firmware starts NTP before each weather request.
