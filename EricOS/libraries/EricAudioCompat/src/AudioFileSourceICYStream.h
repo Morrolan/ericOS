@@ -2,7 +2,12 @@
 
 #include <Arduino.h>
 #include <WiFiClient.h>
+#include <WiFiClientSecureBearSSL.h>
 #include "AudioFileSource.h"
+
+// Streams http:// and https:// MP3 radio. https is encrypted but the server's
+// certificate is not checked: there is no CA bundle on the device, and radio
+// stations can be hosted anywhere.
 
 
 
@@ -11,6 +16,7 @@
 class AudioFileSourceICYStream : public AudioFileSource {
 public:
   explicit AudioFileSourceICYStream(const char *url, uint32_t connectTimeoutMs = 6000);
+  ~AudioFileSourceICYStream() override;
   void close() override;
   bool isOpen() override;
   int available() override;
@@ -43,7 +49,13 @@ private:
   
   bool parseUrl();
 
-  WiFiClient _client;
+  // Points at _plain or *_tls, whichever the current URL needs.
+  WiFiClient &client() { return _secure ? static_cast<WiFiClient &>(*_tls) : _plain; }
+  void stopClient();
+
+  WiFiClient _plain;
+  BearSSL::WiFiClientSecure *_tls = nullptr;   // created on the first https URL
+  bool _secure = false;
   String _url;
   String _host;
   String _path;

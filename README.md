@@ -64,7 +64,7 @@ under [Building from source](#building-from-source).
 
 - **S.O.U.N.D.** — local MP3 playback from SD card.
 - **R.A.D.I.O.** — internet radio; 20 built-in stations, editable in `/ERIC/RADIO.CFG`.
-  Shows the current song when the station sends one. Connects over plain HTTP by design.
+  Shows the current song when the station sends one. Plays `http://` and `https://` MP3 streams.
 - **F.I.L.E.S.** — browse the SD card, open images and text files.
 - **G.A.M.E.** — Game Boy cartridge emulation with a Quick Menu overlay.
 - **S.T.O.R.M.** — *Standard Temperature & Overcast Radar Module*. City lookup and a
@@ -158,10 +158,12 @@ R.A.D.I.O. opens on the station you last tuned (it's kept by name in
 | FIP (Radio France) | Eclectic | `http://icecast.radiofrance.fr/fip-midfi.mp3` |
 | WFMU Freeform Radio | Freeform | `http://stream0.wfmu.org/freeform-128k.mp3` |
 
-Streams must be plain `http://` MP3: the compatibility audio shim has no TLS and decodes
-MP3 only, so `https://`, AAC, Ogg and HLS streams won't play. A URL can also be a `.pls` or
-`.m3u` playlist, or one that redirects: R.A.D.I.O. follows up to four redirects and tries
-each `http://` entry of a playlist in turn until one answers with MP3. Lines that don't
+Streams must be MP3, over `http://` or `https://`. The decoder is MP3-only, so AAC, Ogg and
+HLS streams won't play. `https://` streams are encrypted, but the server's certificate isn't
+checked (there is no certificate store on the device), and they need roughly 20 KB more
+memory while playing, so the built-in stations stay on `http://`. A URL can also be a `.pls` or `.m3u`
+playlist, or one that redirects: R.A.D.I.O. follows up to four redirects, including between
+`http://` and `https://`, and tries each entry of a playlist in turn until one answers with MP3. Lines that don't
 fit are skipped, and the radio screen says how many.
 
 ## Clock

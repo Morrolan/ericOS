@@ -31,8 +31,8 @@ struct Station {
 };
 
 // Built-in list, also written to RADIO.CFG the first time a card is present.
-// The decoder is MP3-only and there is no TLS, so every entry is a plain-HTTP MP3
-// stream at 44.1 or 48 kHz and at most 192 kbps.
+// The decoder is MP3-only, so every entry is an MP3 stream at 44.1 or 48 kHz and at
+// most 192 kbps. They stay on plain HTTP, which needs less memory than https.
 const Station Defaults[] = {
   {"2000 FM", "HIP-HOP / R&B", "http://bigrradio.cdnstream1.com/5105_128"},
   {"181.FM TRUE R&B", "R&B / SOUL", "http://listen.181fm.com/181-rnb_128k.mp3"},
@@ -85,7 +85,7 @@ bool writeDefaults() {
   File file = SD.open(ConfigPath, FILE_WRITE);
   if (!file) return false;
   file.println("# R.A.D.I.O. stations, one per line: NAME | GENRE | URL");
-  file.println("# Plain http:// MP3 streams or .pls/.m3u playlists of them (no https or AAC).");
+  file.println("# http:// or https:// MP3 streams, or .pls/.m3u playlists of them (no AAC).");
   file.print("# Up to "); file.print(EricRadio::MaxStations); file.println(" stations. Lines starting with # are ignored.");
   for (unsigned char i = 0; i < DefaultCount; ++i) {
     file.print(Defaults[i].name); file.print(" | ");
@@ -110,7 +110,8 @@ void parseLine(char *line) {
   if (second) copyField(station.genre, sizeof(station.genre), first + 1, second);
   else station.genre[0] = '\0';
   const bool urlFits = copyField(station.url, sizeof(station.url), urlStart, urlStart + strlen(urlStart));
-  if (!urlFits || station.name[0] == '\0' || strncmp(station.url, "http://", 7) != 0 || strlen(station.url) <= 7) {
+  const size_t schemeLength = strncmp(station.url, "http://", 7) == 0 ? 7 : strncmp(station.url, "https://", 8) == 0 ? 8 : 0;
+  if (!urlFits || station.name[0] == '\0' || schemeLength == 0 || strlen(station.url) <= schemeLength) {
     ++skipped;
     return;
   }

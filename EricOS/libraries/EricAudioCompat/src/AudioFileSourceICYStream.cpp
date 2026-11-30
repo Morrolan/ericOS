@@ -16,7 +16,13 @@ constexpr char RequestTemplate[] =
 uint32_t waitedMs(uint32_t started) {
   return millis() - started;
 }
-} 
+
+// A whole TLS record (16 KB plus header) must fit in the receive buffer: radio
+// servers rarely support smaller fragments.
+constexpr int TlsRecvBytes = 16384 + 325;
+constexpr int TlsXmitBytes = 512;
+constexpr int TlsHandshakeMs = 8000;
+}
 
 AudioFileSourceICYStream::AudioFileSourceICYStream(const char *url, uint32_t connectTimeoutMs)
   : _url(url == nullptr ? "" : url) {
@@ -32,6 +38,16 @@ AudioFileSourceICYStream::AudioFileSourceICYStream(const char *url, uint32_t con
   }
 }
 
+AudioFileSourceICYStream::~AudioFileSourceICYStream() {
+  stopClient();
+  delete _tls;
+}
+
+void AudioFileSourceICYStream::stopClient() {
+  _plain.stop();
+  if (_tls) _tls->stop();   // also frees its TLS buffers
+}
+
 namespace {
 constexpr uint8_t MaxHops = 4;
 constexpr uint8_t MaxCandidates = 4;
@@ -44,10 +60,10 @@ bool endsWithIgnoreCase(const String &value, const char *suffix) {
 }
 
 // Location may be absolute, host-relative ("/x") or relative to the current path.
-String resolveLocation(const String &location, const String &host, uint16_t port, const String &path) {
+String resolveLocation(const String &location, bool secure, const String &host, uint16_t port, const String &path) {
   if (location.indexOf("://") > 0) return location;
-  String base = "http://" + host;
-  if (port != 80) base += ":" + String(port);
+  String base = (secure ? "https://" : "http://") + host;
+  if (port != (secure ? 443 : 80)) base += ":" + String(port);
   if (location.startsWith("/")) return base + location;
   const int slash = path.lastIndexOf('/');
   return base + (slash >= 0 ? path.substring(0, slash + 1) : String("/")) + location;
@@ -62,24 +78,20 @@ bool AudioFileSourceICYStream::openChain(const String &url, uint8_t hops) {
     return false;
   }
   _url = url;
-  _port = 80;
-  if (!parseUrl()) {
-    if (hops > 0 && url.startsWith("https://")) _httpReason = "REDIRECT TO HTTPS";
-    return false;
-  }
+  if (!parseUrl()) return false;
   if (!connect()) return false;
 
   if (_httpStatus == 301 || _httpStatus == 302 || _httpStatus == 303 || _httpStatus == 307 || _httpStatus == 308) {
-    _client.stop();
+    stopClient();
     _open = false;
     if (_location.length() == 0) {
       _httpReason = "REDIRECT WITHOUT LOCATION";
       return false;
     }
-    return openChain(resolveLocation(_location, _host, _port, _path), hops + 1);
+    return openChain(resolveLocation(_location, _secure, _host, _port, _path), hops + 1);
   }
   if (_httpStatus != 200) {
-    _client.stop();
+    stopClient();
     _open = false;
     return false;
   }
@@ -88,13 +100,13 @@ bool AudioFileSourceICYStream::openChain(const String &url, uint8_t hops) {
     String candidates[MaxCandidates];
     uint8_t found = 0;
     readPlaylist(candidates, MaxCandidates, found);
-    _client.stop();
+    stopClient();
     _open = false;
     if (found == 0) {
       _httpStatus = 0;   // readPlaylist() left the reason
       return false;
     }
-    // Try each entry in order: some lists put an AAC or HTTPS stream first.
+    // Try each entry in order: some lists put an AAC stream first.
     for (uint8_t i = 0; i < found; ++i) {
       if (openChain(candidates[i], hops + 1)) return true;
     }
@@ -105,7 +117,7 @@ bool AudioFileSourceICYStream::openChain(const String &url, uint8_t hops) {
   String type = _contentType;
   type.toLowerCase();
   if (type.indexOf("aac") >= 0 || type.indexOf("ogg") >= 0 || type.indexOf("flac") >= 0 || type.indexOf("opus") >= 0) {
-    _client.stop();
+    stopClient();
     _open = false;
     _httpStatus = 0;
     _httpReason = type.indexOf("aac") >= 0 ? "AAC STREAM UNSUPPORTED" : "STREAM FORMAT UNSUPPORTED";
@@ -131,7 +143,6 @@ bool AudioFileSourceICYStream::readPlaylist(String *candidates, uint8_t maxCandi
   found = 0;
   size_t total = 0;
   bool hls = false;
-  bool sawHttps = false;
   const uint32_t started = millis();
   String line;
   auto takeLine = [&]() {
@@ -146,16 +157,15 @@ bool AudioFileSourceICYStream::readPlaylist(String *candidates, uint8_t maxCandi
     }
     entry.trim();
     line = "";
-    if (entry.startsWith("https://")) sawHttps = true;
-    if (entry.startsWith("http://") && found < maxCandidates) candidates[found++] = entry;
+    if ((entry.startsWith("http://") || entry.startsWith("https://")) && found < maxCandidates) candidates[found++] = entry;
   };
   while (total < MaxPlaylistBytes && waitedMs(started) < 4000UL) {
-    if (!_client.available()) {
-      if (!_client.connected()) break;
+    if (!client().available()) {
+      if (!client().connected()) break;
       delay(2);
       continue;
     }
-    const int value = _client.read();
+    const int value = client().read();
     if (value < 0) break;
     ++total;
     if (value == '\n' || value == '\r') takeLine();
@@ -165,8 +175,7 @@ bool AudioFileSourceICYStream::readPlaylist(String *candidates, uint8_t maxCandi
   if (hls) found = 0;
   if (found == 0) {
     if (hls) _httpReason = "HLS PLAYLIST UNSUPPORTED";
-    else if (sawHttps) _httpReason = "PLAYLIST IS HTTPS ONLY";
-    else _httpReason = "PLAYLIST HAS NO HTTP STREAM";
+    else _httpReason = "PLAYLIST HAS NO STREAM";
   }
   return found > 0;
 }
@@ -175,11 +184,11 @@ bool AudioFileSourceICYStream::parseUrl() {
   String rest = _url;
   
   
+  _secure = false;
   if (rest.startsWith("http://")) rest = rest.substring(7);
   else if (rest.startsWith("https://")) {
-    _httpStatus = 0;
-    _httpReason = "HTTPS UNSUPPORTED";
-    return false;
+    rest = rest.substring(8);
+    _secure = true;
   } else if (rest.startsWith("icecast://")) {
     rest = rest.substring(10);
   } else {
@@ -187,6 +196,7 @@ bool AudioFileSourceICYStream::parseUrl() {
     return false;
   }
 
+  _port = _secure ? 443 : 80;
   const int pathAt = rest.indexOf('/');
   if (pathAt < 0) {
     _host = rest;
@@ -212,7 +222,7 @@ bool AudioFileSourceICYStream::parseUrl() {
 }
 
 bool AudioFileSourceICYStream::connect() {
-  _client.stop();
+  stopClient();
   _httpStatus = 0;
   _httpReason = "";
   _location = "";
@@ -221,18 +231,31 @@ bool AudioFileSourceICYStream::connect() {
   _eof = false;
   _metaInterval = 0;
   _metaLeft = 0;
-  if (!_client.connect(_host, _port)) {
+  if (_secure) {
+    if (_tls == nullptr) _tls = new BearSSL::WiFiClientSecure();
+    _tls->setInsecure();
+    _tls->setBufferSizes(TlsRecvBytes, TlsXmitBytes);
+    BearSSL::WiFiClientSecure::setTLSConnectTimeout(TlsHandshakeMs);
+  }
+  if (!client().connect(_host, _port)) {
+    // A refused TLS handshake (no shared cipher, say) won't go better on a retry.
+    // -1000 is BearSSL's code for failing to allocate its buffers.
+    const int tlsError = _secure ? _tls->getLastSSLError() : 0;
+    if (tlsError != 0) {
+      _httpReason = tlsError == -1000 ? "NO MEMORY FOR HTTPS" : "SECURE CONNECTION FAILED";
+      return false;
+    }
     _httpReason = "NO CONNECTION";
     _retryable = true;
     return false;
   }
   if (!sendRequest()) {
-    _client.stop();
+    stopClient();
     _retryable = true;
     return false;
   }
   if (!readStatusLine()) {
-    _client.stop();
+    stopClient();
     _retryable = _httpReason == "NO RESPONSE";
     return false;
   }
@@ -248,14 +271,14 @@ bool AudioFileSourceICYStream::sendRequest() {
   if (written <= 0 || static_cast<size_t>(written) >= sizeof(request)) return false;
   
   
-  _client.setNoDelay(true);
-  return _client.write(reinterpret_cast<const uint8_t *>(request), static_cast<size_t>(written)) == written;
+  if (!_secure) _plain.setNoDelay(true);
+  return client().write(reinterpret_cast<const uint8_t *>(request), static_cast<size_t>(written)) == written;
 }
 
 bool AudioFileSourceICYStream::readStatusLine() {
   const uint32_t started = millis();
-  while (!_client.available()) {
-    if (!_client.connected()) {
+  while (!client().available()) {
+    if (!client().connected()) {
       _httpReason = "NO RESPONSE";
       return false;
     }
@@ -265,7 +288,7 @@ bool AudioFileSourceICYStream::readStatusLine() {
     }
     delay(2);
   }
-  const String status = _client.readStringUntil('\n');
+  const String status = client().readStringUntil('\n');
   // SHOUTcast v1 servers answer "ICY 200 OK" instead of an HTTP status line.
   if (!status.startsWith("HTTP/1.") && !status.startsWith("ICY ")) {
     _httpReason = "NOT HTTP";
@@ -295,12 +318,12 @@ void AudioFileSourceICYStream::readHeaders() {
   
   const uint32_t started = millis();
   while (waitedMs(started) < 6000UL) {
-    if (!_client.connected()) return;
-    if (!_client.available()) {
+    if (!client().connected()) return;
+    if (!client().available()) {
       delay(2);
       continue;
     }
-    String line = _client.readStringUntil('\n');
+    String line = client().readStringUntil('\n');
     line.trim();
     if (line.length() == 0) return; 
     
@@ -320,20 +343,20 @@ void AudioFileSourceICYStream::serviceMetadata() {
   
   
   const uint32_t started = millis();
-  while (!_client.available()) {
-    if (!_client.connected() || waitedMs(started) > 2000UL) return;
+  while (!client().available()) {
+    if (!client().connected() || waitedMs(started) > 2000UL) return;
     delay(1);
   }
-  const int lengthByte = _client.read();
+  const int lengthByte = client().read();
   int remaining = lengthByte * 16;
   // Keep the start of the block: StreamTitle comes first and is all we show.
   char metadata[160];
   size_t kept = 0;
   const bool hasMetadata = remaining > 0;
-  while (remaining > 0 && _client.connected()) {
-    while (!_client.available() && _client.connected()) delay(1);
-    if (!_client.connected()) return;
-    const int value = _client.read();
+  while (remaining > 0 && client().connected()) {
+    while (!client().available() && client().connected()) delay(1);
+    if (!client().connected()) return;
+    const int value = client().read();
     if (value < 0) return;
     if (kept < sizeof(metadata)) metadata[kept++] = static_cast<char>(value);
     remaining--;
@@ -386,7 +409,7 @@ void AudioFileSourceICYStream::setTitle(const char *metadata, size_t length) {
 }
 
 void AudioFileSourceICYStream::close() {
-  _client.stop();
+  stopClient();
   if (_title[0] != '\0') {
     _title[0] = '\0';
     ++_titleVersion;
@@ -396,11 +419,11 @@ void AudioFileSourceICYStream::close() {
   _metaLeft = 0;
 }
 
-bool AudioFileSourceICYStream::isOpen() { return _open && _client.connected(); }
+bool AudioFileSourceICYStream::isOpen() { return _open && client().connected(); }
 
 int AudioFileSourceICYStream::available() {
   if (!isOpen()) return 0;
-  return _client.available();
+  return client().available();
 }
 
 size_t AudioFileSourceICYStream::readBytes(uint8_t *data, size_t length) {
@@ -408,12 +431,12 @@ size_t AudioFileSourceICYStream::readBytes(uint8_t *data, size_t length) {
   serviceMetadata();
   if (_metaLeft > 0) {
     const size_t allowed = (size_t)_metaLeft < length ? (size_t)_metaLeft : length;
-    const size_t read = (size_t)_client.readBytes(data, allowed);
+    const size_t read = (size_t)client().readBytes(data, allowed);
     _metaLeft -= (int)read;
-    if (read == 0 && !_client.connected()) _eof = true;
+    if (read == 0 && !client().connected()) _eof = true;
     return read;
   }
-  const size_t read = (size_t)_client.readBytes(data, length);
-  if (read == 0) _eof = !_client.connected();
+  const size_t read = (size_t)client().readBytes(data, length);
+  if (read == 0) _eof = !client().connected();
   return read;
 }
