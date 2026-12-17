@@ -692,12 +692,11 @@ void drawBootScreen() {
   text(COLOR_TEXT, 1, 40, 158, "[ Embedded RP2350 Interactive Computer ]");
   
   // Each character is 6 pixels wide, so x = 160 - 3 * length centres a line.
-  text(COLOR_TEXT, 1, 55, 174, "E.R.I.C Created by DeLaCruz Systems");
-  text(COLOR_TEXT, 1, 100, 186, "Enhanced by Morrolan");
+  text(COLOR_TEXT, 1, 103, 174, "E.R.I.C by Morrolan");
   
   char bootVersion[12];
   snprintf(bootVersion, sizeof(bootVersion), "v%s", EricConfig::FirmwareVersion);
-  text(COLOR_MUTED, 1, 160 - static_cast<int16_t>(strlen(bootVersion)) * 3, 202, bootVersion);
+  text(COLOR_MUTED, 1, 160 - static_cast<int16_t>(strlen(bootVersion)) * 3, 190, bootVersion);
   text(COLOR_MUTED, 1, 112, 232, "INITIALIZING...");
   
   // The start-up chirp plays during the pause.
@@ -1089,7 +1088,7 @@ void drawSystemInfo() {
   
   
   display.drawFastHLine(SAFE_LEFT, 118, SAFE_WIDTH, COLOR_ACCENT_DARK);
-  text(COLOR_MUTED, 1, 20, 124, "DELACRUZ SYSTEMS -- OPERATIONAL SPECIFICATIONS");
+  text(COLOR_MUTED, 1, 20, 124, "MORROLAN -- OPERATIONAL SPECIFICATIONS");
   display.drawFastHLine(SAFE_LEFT, 136, SAFE_WIDTH, COLOR_ACCENT_DARK);
 
   text(COLOR_TEXT, 1, 20, 144, "CORE HARDWARE:  E.R.I.C.");

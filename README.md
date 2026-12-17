@@ -2,47 +2,40 @@
 
 Firmware for the **E.R.I.C. handheld** (RP2350 / Pico 2W).
 
-This is the community-facing release snapshot: the verified firmware image and the
-first-party source needed to study or rebuild it. It contains no development history,
-old snapshots, or machine-specific paths.
+Maintained by Morrolan. This is an independent version of
+[ericOS](https://github.com/eric-o-s/ericOS) by DeLaCruz Systems, based on v1.6 and not
+affiliated with the original author.
 
-**License:** [MIT](LICENSE). The project is licensed to make study, modification and
-contribution straightforward for the community.
+**License:** the source is [MIT](LICENSE). The compiled firmware includes GPL libraries, so
+the UF2 is distributed under the [GPL-3.0](licenses/GPL-3.0.txt). See
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
 ## Verified release
 
 | | |
 |---|---|
-| Version | v1.7 |
-| Firmware | [`firmware/ericOS-v1.7.uf2`](firmware/ericOS-v1.7.uf2) |
-| SHA-256 | `da7eadfe57d502e16b4463dddb6e728bd50cf846237d51e9197126ed5fba9271` |
-| UF2 | 3,146 blocks, 805,376 B payload |
-| Flash range | `0x10000000..0x100c4a00` (RP2350_RISCV) |
-| Program | 771,932 B (24%) |
-| Static RAM | 418,912 B (79%), 105,376 B free |
-| License | [MIT](LICENSE) |
+| Version | v2.0 |
+| Firmware | [`firmware/ericOS-v2.0.uf2`](firmware/ericOS-v2.0.uf2) |
+| SHA-256 | `58635623adee9c57302b8701f0820647a750e85e0f043d4eb94efd3b1856aebc` |
+| UF2 | 3,188 blocks, 816,128 B payload |
+| Flash range | `0x10000000..0x100c7400` (RP2350_RISCV) |
+| Program | 782,460 B (24%) |
+| Static RAM | 413,752 B (78%), 110,536 B free |
+| License | [GPL-3.0](licenses/GPL-3.0.txt) for the UF2, [MIT](LICENSE) for the ericOS source |
 
-Every v1.6 feature was confirmed on hardware: **S.O.U.N.D.**, **R.A.D.I.O.**,
-**F.I.L.E.S.**, **G.A.M.E.**, **S.T.O.R.M.**, **T.R.A.C.K.S.**, image viewing, A.D.D.,
-and phone file transfer.
-
-v1.7 adds settings (brightness, keyboard light, volume, screen dimming, screen colour,
-CRT scanlines, a rolling scanline, start-up sound and key clicks), a battery and SD
-card status, a status-bar clock, Wi-Fi and radio stations from the SD card, radio
-playlists and now-playing titles, and W.E.B. Not yet confirmed on hardware in v1.7:
-the rolling scanline, the key clicks, the low-battery warning, and G.A.M.E. in the new
-screen colours. Full details are in [`CHANGELOG.md`](CHANGELOG.md).
+Everything new since v1.6 is in [`CHANGELOG.md`](CHANGELOG.md), including what hasn't been
+confirmed on hardware yet.
 
 ## Install
 
 1. Hold **BOOTSEL** while powering the board, then connect USB.
-2. Copy `firmware/ericOS-v1.7.uf2` to the board's USB drive.
+2. Copy `firmware/ericOS-v2.0.uf2` to the board's USB drive.
 3. Eject the drive. The board reboots into ericOS automatically.
 
 To verify the image before copying:
 
 ```sh
-python3 verify_uf2.py firmware/ericOS-v1.7.uf2
+python3 verify_uf2.py firmware/ericOS-v2.0.uf2
 ```
 
 ## What is inside
@@ -56,6 +49,8 @@ python3 verify_uf2.py firmware/ericOS-v1.7.uf2
 | `build.sh` | Compile, verify and optionally deploy |
 | `verify_uf2.py` | UF2 structure validator |
 | `LICENSE` | MIT license for the ericOS project code |
+| `THIRD_PARTY_NOTICES.md`, `licenses/` | Licenses of everything in the firmware, and where its source is |
+| `tools/source_bundle.sh` | Packs the source to attach to a release |
 
 Third-party libraries are intentionally not bundled. Install them separately as described
 under [Building from source](#building-from-source).
@@ -309,23 +304,26 @@ version name, and let `verify_uf2.py` print the rows of the table under
 
 ```sh
 ./build.sh | tee build.log
-python3 verify_uf2.py --markdown --version v1.7 --build-log build.log firmware/ericOS-v1.7.uf2
+python3 verify_uf2.py --markdown --version v2.0 --build-log build.log firmware/ericOS-v2.0.uf2
 ```
+
+After committing, run `tools/source_bundle.sh v2.0` and attach the zip to the GitHub release
+next to the UF2. The firmware contains GPL code, so its source has to be offered with it.
 
 GitHub Actions (`.github/workflows/build.yml`) runs `build.sh` on every pull request and
 push to `main`, and keeps the UF2 and its SHA-256 as a downloadable artifact on the run.
-Pushing a `v*` tag also attaches the UF2 to that tag's GitHub release.
+Pushing a `v*` tag also attaches the UF2 and its source zip to that tag's GitHub release.
 
 ## License and attribution
 
-The ericOS project code is released under the **MIT License**; see [`LICENSE`](LICENSE).
-MIT is used deliberately: it permits reuse, modification and redistribution with minimal
-restriction, it is compatible with the MIT-licensed Peanut-GB and SameBoy portions below,
-and it does not require derivative projects to adopt the same license. As with all MIT
-software, it is provided without warranty and does not restrict commercial use.
+- **Source code:** the ericOS code is under the **MIT License**; see [`LICENSE`](LICENSE).
+- **Compiled firmware:** the UF2 includes BackgroundAudio and libmad, which are GPL, so the
+  firmware as a whole is under the **GPL-3.0**.
+- **Original project:** based on [ericOS](https://github.com/eric-o-s/ericOS) v1.6 by
+  DeLaCruz Systems (MIT).
+- **Game Boy emulation:** `EricOS/src/peanut_gb.h` is Peanut-GB, MIT, Copyright (c)
+  2018-2023 Mahyar Koshkouei, with portions from SameBoy, Copyright (c) 2015-2019 Lior
+  Halphon.
 
-`EricOS/src/peanut_gb.h` is Peanut-GB, MIT-licensed, Copyright (c) 2018-2023 Mahyar
-Koshkouei. It includes portions derived from SameBoy, Copyright (c) 2015-2019 Lior
-Halphon. The upstream notice is preserved in that file.
-
-The separately installed libraries keep their own licenses and are not redistributed here.
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) lists every library in the firmware with
+its license and source.

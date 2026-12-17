@@ -133,7 +133,7 @@ def print_markdown(path, version, report, sizes):
         rows.append(("Program", sizes["program"]))
     if "ram" in sizes:
         rows.append(("Static RAM", sizes["ram"]))
-    rows.append(("License", "[MIT](LICENSE)"))
+    rows.append(("License", "[GPL-3.0](licenses/GPL-3.0.txt) for the UF2, [MIT](LICENSE) for the ericOS source"))
     print()
     print("| | |")
     print("|---|---|")

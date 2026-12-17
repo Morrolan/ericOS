@@ -71,12 +71,20 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           sha256sum "$name" > "$name.sha256"
 
+      # The firmware contains GPL code, so its source goes out with it.
+      - name: Pack the matching source
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then label="$GITHUB_REF_NAME"; else label="${GITHUB_SHA::7}"; fi
+          tools/source_bundle.sh "$label"
+          cp "build/ericOS-$label-source.zip" .
+
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.uf2.outputs.name }}
           path: |
             ${{ steps.uf2.outputs.name }}
             ${{ steps.uf2.outputs.name }}.sha256
+            ericOS-*-source.zip
           if-no-files-found: error
 
   release:
@@ -98,4 +106,4 @@ jobs:
         run: |
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
             || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "ericOS $TAG" --generate-notes
-          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber ericOS-*.uf2 ericOS-*.uf2.sha256
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber ericOS-*.uf2 ericOS-*.uf2.sha256 ericOS-*-source.zip

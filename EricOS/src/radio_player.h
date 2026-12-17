@@ -13,7 +13,7 @@ bool begin();
 // no set limit on stations: the list grows until memory runs out.
 void loadStations(bool sdReady);
 uint16_t stationCount();
-// How many RADIO.CFG lines were left out (not plain http://, malformed, over 511
+// How many RADIO.CFG lines were left out (not http:// or https://, malformed, over 511
 // characters, or no memory left for them).
 uint16_t skippedStations();
 bool stationsFromCard();

@@ -6,7 +6,7 @@
 
 namespace EricConfig {
 // This firmware's version, shown on the boot screen and in S.Y.S.T.E.M.
-constexpr char FirmwareVersion[] = "1.7";
+constexpr char FirmwareVersion[] = "2.0";
 // GitHub repository (owner/name) whose releases S.Y.S.T.E.M. checks for updates.
 constexpr char UpdateRepo[] = "Morrolan/ericOS";
 

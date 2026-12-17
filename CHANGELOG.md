@@ -1,8 +1,45 @@
 # Changelog
 
+## v2.0
+
+The first independent release, maintained by Morrolan and based on ericOS v1.6 by
+DeLaCruz Systems. It includes everything listed under v1.7 below.
+
+### New
+
+- **R.A.D.I.O. plays `https://` streams**, and follows redirects and playlist entries
+  between `http://` and `https://`. The server's certificate isn't checked.
+- **R.A.D.I.O. has no station limit.** `/ERIC/RADIO.CFG` can list as many stations as
+  memory allows (it was 24). LEFT/RIGHT move through the list a screen at a time.
+- **G.A.M.E. saves while you play.** Battery saves are written to the SD card about two
+  seconds after the game saves, not only on exit. An interrupted write keeps the
+  previous save.
+- **Time zone and 12/24-hour clock** can be chosen on the settings page, from 25 places
+  with daylight saving handled. A zone typed into `/ERIC/CLOCK.CFG` by hand still works.
+- **Update check.** S.Y.S.T.E.M. shows the firmware version, and pressing **U** checks
+  GitHub for a newer release. Nothing is downloaded.
+
+### Changed
+
+- The start-up and S.Y.S.T.E.M. screens credit Morrolan.
+- Licensing is corrected. The compiled firmware includes GPL libraries, so the UF2 is
+  under the GPL-3.0. The ericOS source stays MIT. `THIRD_PARTY_NOTICES.md` lists every
+  library, and each release has its source attached.
+- The v1.6 and v1.7 UF2 files are no longer in `firmware/`.
+
+### Known issues
+
+- AAC, Ogg, FLAC, Opus and HLS radio streams aren't supported.
+- W.E.B. opens `http://` pages only.
+- The idle crash listed under v1.7 hasn't been seen since early builds, including a
+  16-hour idle run.
+- Not yet confirmed on hardware: `https://` radio, saving during a game, the time zone
+  list, the update check, the rolling scanline, the low-battery warning, and G.A.M.E. in
+  the new screen colours and scanlines.
+
 ## v1.7
 
-Firmware: [`firmware/ericOS-v1.7.uf2`](firmware/ericOS-v1.7.uf2), SHA-256
+Firmware: `ericOS-v1.7.uf2`, SHA-256
 `da7eadfe57d502e16b4463dddb6e728bd50cf846237d51e9197126ed5fba9271`.
 
 Everything new keeps its settings in plain text files under `/ERIC/` on the SD card.
