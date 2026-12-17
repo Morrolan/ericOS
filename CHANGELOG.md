@@ -125,6 +125,7 @@ detected.
 
 ### R.A.D.I.O.
 
+- **20 built-in stations**, up from four.
 - **Stations from the SD card.** Stations come from `/ERIC/RADIO.CFG` (up to 24).
   Lines that can't be used are skipped with a note.
 - **Playlists and redirects.** `.pls` and `.m3u` links are resolved, trying each
