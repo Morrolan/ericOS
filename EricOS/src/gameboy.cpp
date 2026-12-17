@@ -103,6 +103,18 @@ uint32_t romCacheUseSerial = 0;
 uint32_t romLength = 0;
 uint8_t cartRam[MAX_SAVE_RAM];
 size_t cartRamSize = 0;
+// Battery RAM is also written to the card while playing, so a flat battery or a
+// reset doesn't lose progress: once the game has stopped writing to it for a couple
+// of seconds (games write a save in a burst), or after a minute of constant writes.
+// Both happen on core 1 between frames, the core that reads the ROM from the card.
+constexpr uint32_t AUTOSAVE_QUIET_MS = 2000;
+constexpr uint32_t AUTOSAVE_MAX_DIRTY_MS = 60000;
+volatile bool cartRamDirty = false;
+volatile bool autosaving = false;
+uint32_t cartRamDirtySince = 0;
+uint32_t cartRamLastWrite = 0;
+uint32_t autosaveRetryAt = 0;   // after a failed write, wait before trying again
+constexpr uint32_t AUTOSAVE_RETRY_MS = 10000;
 uint32_t identity = 0;
 
 
@@ -331,7 +343,12 @@ uint8_t ramRead(gb_s *, const uint_fast32_t address) {
 }
 
 void ramWrite(gb_s *, const uint_fast32_t address, const uint8_t value) {
-  if (address < cartRamSize) cartRam[address] = value;
+  if (address >= cartRamSize || cartRam[address] == value) return;
+  cartRam[address] = value;
+  const uint32_t now = millis();
+  if (!cartRamDirty) cartRamDirtySince = now;
+  cartRamLastWrite = now;
+  cartRamDirty = true;
 }
 
 void gbError(gb_s *, const gb_error_e, const uint16_t) {
@@ -364,25 +381,59 @@ uint8_t chooseRenderFrame() {
   return 0;
 }
 
+// Writes the new save beside the old one and only then swaps them, so losing power
+// part-way leaves the previous save (or, between the swap's two steps, the new one
+// as .tmp, which loadCartridgeRam() falls back to).
 bool flushCartridgeRam() {
   if (!running || cartRamSize == 0 || !ensureSaveFolders()) return cartRamSize == 0;
+  cartRamDirty = false;
   char path[40];
+  char temporary[40];
   savePath(path, sizeof(path), ".sav");
-  SD.remove(path);
-  File file = SD.open(path, FILE_WRITE);
-  if (!file) return false;
-  const bool ok = file.write(cartRam, cartRamSize) == cartRamSize;
+  savePath(temporary, sizeof(temporary), ".tmp");
+  SD.remove(temporary);
+  File file = SD.open(temporary, FILE_WRITE);
+  if (!file) { cartRamDirty = true; return false; }
+  const bool written = file.write(cartRam, cartRamSize) == cartRamSize;
   file.close();
+  if (!written) { SD.remove(temporary); cartRamDirty = true; return false; }
+  SD.remove(path);
+  const bool ok = SD.rename(temporary, path);
+  if (!ok) cartRamDirty = true;
   return ok;
 }
 
 void loadCartridgeRam() {
   if (cartRamSize == 0) return;
   memset(cartRam, 0xFF, cartRamSize);
+  cartRamDirty = false;
+  autosaveRetryAt = millis();
   char path[40];
   savePath(path, sizeof(path), ".sav");
   File file = SD.open(path, FILE_READ);
+  if (!file) {
+    savePath(path, sizeof(path), ".tmp");
+    file = SD.open(path, FILE_READ);
+  }
   if (file) { file.read(cartRam, cartRamSize); file.close(); }
+}
+
+// Core 1, between frames.
+void autosaveIfDue() {
+  if (!cartRamDirty) return;
+  const uint32_t now = millis();
+  if (static_cast<int32_t>(now - autosaveRetryAt) < 0) return;
+  if (now - cartRamLastWrite < AUTOSAVE_QUIET_MS && now - cartRamDirtySince < AUTOSAVE_MAX_DIRTY_MS) return;
+  autosaving = true;
+  const bool ok = flushCartridgeRam();
+  autosaving = false;
+  if (!ok) autosaveRetryAt = millis() + AUTOSAVE_RETRY_MS;
+}
+
+// Core 0 must not use the card while core 1 is part-way through an autosave.
+void waitForAutosave() {
+  const uint32_t deadline = millis() + 2000;
+  while (autosaving && static_cast<int32_t>(millis() - deadline) < 0) delay(1);
 }
 
 void waitUntil(uint32_t target) {
@@ -490,6 +541,7 @@ void serviceCore1() {
     if (frameTouched) {
       readyFrame = static_cast<int8_t>(renderFrame);
     }
+    autosaveIfDue();
 
     
     
@@ -603,6 +655,7 @@ void stop() {
   core1Active = false;
   const uint32_t deadline = millis() + 300;
   while (core1Running && millis() < deadline) delay(1);
+  waitForAutosave();
   if (running) flushCartridgeRam();
   running = false;
   paused = false;
@@ -655,6 +708,7 @@ const char *title() { return gameTitle; }
 const char *romPath() { return activePath; }
 
 bool saveState() {
+  waitForAutosave();
   if (!running || !ensureSaveFolders()) return false;
   char path[48];
   snprintf(path, sizeof(path), "/ERIC/SAVES/STATES/%08lX.state", static_cast<unsigned long>(identity));
@@ -671,6 +725,7 @@ bool saveState() {
 }
 
 bool loadState() {
+  waitForAutosave();
   if (!running) return false;
   char path[48];
   snprintf(path, sizeof(path), "/ERIC/SAVES/STATES/%08lX.state", static_cast<unsigned long>(identity));
@@ -691,6 +746,11 @@ bool loadState() {
     gb.gb_error = gbError;
     gb.direct.priv = nullptr;
     gb.display.lcd_draw_line = drawLine;
+    // The state brought its own battery RAM: write it out like any other change.
+    if (cartRamSize) {
+      cartRamDirtySince = cartRamLastWrite = millis();
+      cartRamDirty = true;
+    }
   }
   return ok;
 }
