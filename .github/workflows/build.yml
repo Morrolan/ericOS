@@ -104,6 +104,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
+          # A UF2 attached by hand is the one README.md's checksum describes: keep it.
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null | grep -q '\.uf2$'; then
+            echo "$TAG already has a UF2; leaving the release as it is."
+            exit 0
+          fi
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
             || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "ericOS $TAG" --generate-notes
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber ericOS-*.uf2 ericOS-*.uf2.sha256 ericOS-*-source.zip

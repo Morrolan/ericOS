@@ -312,7 +312,7 @@ next to the UF2. The firmware contains GPL code, so its source has to be offered
 
 GitHub Actions (`.github/workflows/build.yml`) runs `build.sh` on every pull request and
 push to `main`, and keeps the UF2 and its SHA-256 as a downloadable artifact on the run.
-Pushing a `v*` tag also attaches the UF2 and its source zip to that tag's GitHub release.
+Unless the release already has a UF2, pushing a `v*` tag also attaches the UF2 and its source zip to that tag's GitHub release.
 
 ## License and attribution
 
