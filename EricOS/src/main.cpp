@@ -468,15 +468,17 @@ bool systemSettingsOpen = false;
 uint8_t settingsSelection = 0;
 uint8_t settingsScroll = 0;   // first row on screen
 // brightness, keyboard light, volume, screen dim, colour, scanlines, rolling
-// scanline, boot sound, key clicks, battery
-constexpr uint8_t SETTINGS_ROWS = 10;
-constexpr uint8_t SETTINGS_EDITABLE_ROWS = 9;
+// scanline, boot sound, key clicks, time zone, clock format, battery
+constexpr uint8_t SETTINGS_ROWS = 12;
+constexpr uint8_t SETTINGS_EDITABLE_ROWS = 11;
 constexpr uint8_t SETTINGS_COLOUR_ROW = 4;
 constexpr uint8_t SETTINGS_SCANLINE_ROW = 5;
 constexpr uint8_t SETTINGS_ROLLING_ROW = 6;
 constexpr uint8_t SETTINGS_BOOT_SOUND_ROW = 7;
 constexpr uint8_t SETTINGS_KEY_CLICK_ROW = 8;
-constexpr uint8_t SETTINGS_BATTERY_ROW = 9;
+constexpr uint8_t SETTINGS_ZONE_ROW = 9;
+constexpr uint8_t SETTINGS_CLOCK_ROW = 10;
+constexpr uint8_t SETTINGS_BATTERY_ROW = 11;
 constexpr uint8_t SETTINGS_VISIBLE_ROWS = 5;   // the page scrolls past this
 
 
@@ -1091,7 +1093,7 @@ void drawSettingsRow(uint8_t index) {
   if (selected) display.fillRoundRect(14, y - 4, 292, SETTINGS_ROW_STEP - 4, 3, COLOR_SURFACE_2);
   const uint16_t labelColor = selected ? COLOR_TEXT : COLOR_MUTED;
   const EricSettings::Values &v = EricSettings::current();
-  static const char *const LABELS[SETTINGS_ROWS] = {"SCREEN BRIGHTNESS", "KEYBOARD LIGHT", "VOLUME", "DIM SCREEN AFTER", "SCREEN COLOUR", "CRT SCANLINES", "ROLLING SCANLINE", "BOOT SOUND", "KEY CLICKS", "BATTERY"};
+  static const char *const LABELS[SETTINGS_ROWS] = {"SCREEN BRIGHTNESS", "KEYBOARD LIGHT", "VOLUME", "DIM SCREEN AFTER", "SCREEN COLOUR", "CRT SCANLINES", "ROLLING SCANLINE", "BOOT SOUND", "KEY CLICKS", "TIME ZONE", "CLOCK", "BATTERY"};
   text(labelColor, 1, 22, y, selected && index < SETTINGS_EDITABLE_ROWS ? ">" : " ");
   text(labelColor, 1, 34, y, LABELS[index]);
   // Arrows at the right edge when there are more rows above or below.
@@ -1135,6 +1137,18 @@ void drawSettingsRow(uint8_t index) {
   else if (index == SETTINGS_BOOT_SOUND_ROW || index == SETTINGS_KEY_CLICK_ROW) {
     level = index == SETTINGS_BOOT_SOUND_ROW ? v.bootSound : v.keyClick;
     strcpy(value, level ? "ON" : "OFF");
+  }
+  else if (index == SETTINGS_ZONE_ROW) {
+    // The place, then the POSIX zone it sets (cut to fit) instead of a bar.
+    text(labelColor, 1, SETTINGS_BAR_X, y, EricClock::zoneLabel());
+    char tz[23];
+    snprintf(tz, sizeof(tz), "%s", EricClock::zone());
+    text(COLOR_MUTED, 1, SETTINGS_BAR_X, y + 12, tz);
+    return;
+  }
+  else if (index == SETTINGS_CLOCK_ROW) {
+    level = EricClock::twentyFourHour() ? 1 : 0;
+    strcpy(value, level ? "24 HOUR" : "12 HOUR");
   }
   else {
     if (!EricBoard::hasBattery()) strcpy(value, "UPDATE CONTROLLER FW");
@@ -1190,7 +1204,7 @@ void drawSettings() {
   drawSettingsStatus();
   drawControllerFirmware();
   text(COLOR_MUTED, 1, 22, SETTINGS_ROW_Y + SETTINGS_VISIBLE_ROWS * SETTINGS_ROW_STEP + 2,
-       sdReady ? "SAVED TO /ERIC/SETTINGS.CFG ON BACK" : "NO SD CARD - CHANGES LAST UNTIL POWER OFF");
+       sdReady ? "SAVED TO THE SD CARD ON BACK" : "NO SD CARD - CHANGES LAST UNTIL POWER OFF");
   drawFooter("UP/DOWN CHOOSE  LEFT/RIGHT ADJUST  BACK SAVE");
 }
 
@@ -1208,6 +1222,7 @@ void handleSystemKey(uint8_t key) {
   }
   if (key == KEY_BACK) {
     EricSettings::save();
+    EricClock::save();
     systemSettingsOpen = false;
     drawSystemInfo();
     return;
@@ -1277,6 +1292,12 @@ void handleSystemKey(uint8_t key) {
     option = right ? 1 : 0;
     // Play it, so the choice can be heard.
     if (option && settingsSelection == SETTINGS_BOOT_SOUND_ROW) EricSounds::boot();
+  } else if (settingsSelection == SETTINGS_ZONE_ROW) {
+    EricClock::stepZone(left ? -1 : 1);
+    drawClockStatus();   // the status bar clock follows straight away
+  } else if (settingsSelection == SETTINGS_CLOCK_ROW) {
+    EricClock::setTwentyFourHour(right);
+    drawClockStatus();
   }
   drawSettingsRow(settingsSelection);
 }
@@ -3780,7 +3801,7 @@ void switchApp(AppId next) {
   display.hideRollingBand();
   // Every route off the settings page closes it here (the quick menu included),
   // so save here too, not only on BACK.
-  if (activeApp == AppId::SystemInfo && systemSettingsOpen) EricSettings::save();
+  if (activeApp == AppId::SystemInfo && systemSettingsOpen) { EricSettings::save(); EricClock::save(); }
   if (activeApp == AppId::AudioPlayer && next != AppId::AudioPlayer) EricAudio::stop();
   if (activeApp == AppId::Radio && next != AppId::Radio) EricRadio::stop();
   if (activeApp == AppId::Network && next != AppId::Network && networkMode == NetworkMode::Transfer) {

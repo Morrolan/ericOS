@@ -17,32 +17,37 @@ constexpr time_t ValidAfter = 1704067200;
 
 bool configRead = false;
 bool use24Hour = true;
+char currentZone[64] = "UTC0";
+bool changed = false;   // since CLOCK.CFG was read or written
 
-void applyZone(const char *zone) {
-  setenv("TZ", zone, 1);
+void applyZone(const char *value) {
+  snprintf(currentZone, sizeof(currentZone), "%s", value);
+  setenv("TZ", currentZone, 1);
   tzset();
 }
 
-void writeDefaults() {
-  if (!SD.exists(ConfigDir) && !SD.mkdir(ConfigDir)) return;
+bool writeConfig() {
+  if (!SD.exists(ConfigDir) && !SD.mkdir(ConfigDir)) return false;
+  SD.remove(ConfigPath);
   File file = SD.open(ConfigPath, FILE_WRITE);
-  if (!file) return;
-  file.println("# Status bar clock. TZ is a POSIX time zone string, for example:");
+  if (!file) return false;
+  file.println("# Status bar clock. Set from S.Y.S.T.E.M. settings, or by hand here.");
+  file.println("# TZ is a POSIX time zone string, for example:");
   file.println("#   UTC0                           UTC");
   file.println("#   GMT0BST,M3.5.0/1,M10.5.0       UK and Ireland");
   file.println("#   CET-1CEST,M3.5.0,M10.5.0/3     Central Europe");
   file.println("#   EST5EDT,M3.2.0,M11.1.0         US Eastern");
-  file.println("#   CST6CDT,M3.2.0,M11.1.0         US Central");
   file.println("#   PST8PDT,M3.2.0,M11.1.0         US Pacific");
   file.println("#   AEST-10AEDT,M10.1.0,M4.1.0/3   Sydney");
-  file.println("TZ=UTC0");
+  file.print("TZ="); file.println(currentZone);
   file.println("# 24H=1 shows 13:05, 24H=0 shows 1:05P");
-  file.println("24H=1");
+  file.println(use24Hour ? "24H=1" : "24H=0");
   file.close();
+  return true;
 }
 
 void readConfig() {
-  if (!SD.exists(ConfigPath)) writeDefaults();
+  if (!SD.exists(ConfigPath)) writeConfig();
   File file = SD.open(ConfigPath, FILE_READ);
   if (!file) return;
   char line[80];
@@ -67,6 +72,45 @@ void service(bool sdReady) {
 }
 
 bool valid() { return time(nullptr) >= ValidAfter; }
+
+int zoneIndex() {
+  for (uint8_t i = 0; i < ZoneCount; ++i) {
+    if (strcmp(Zones[i].tz, currentZone) == 0) return i;
+  }
+  return -1;
+}
+
+const char *zone() { return currentZone; }
+
+const char *zoneLabel() {
+  const int index = zoneIndex();
+  return index >= 0 ? Zones[index].label : "CUSTOM (CLOCK.CFG)";
+}
+
+void stepZone(int direction) {
+  const int index = zoneIndex();
+  int next;
+  if (index < 0) next = direction < 0 ? ZoneCount - 1 : 0;   // leave a hand-written zone
+  else next = index + (direction < 0 ? -1 : 1);
+  if (next < 0 || next >= ZoneCount || next == index) return;
+  applyZone(Zones[next].tz);
+  changed = true;
+}
+
+bool twentyFourHour() { return use24Hour; }
+
+void setTwentyFourHour(bool on) {
+  if (on == use24Hour) return;
+  use24Hour = on;
+  changed = true;
+}
+
+bool save() {
+  if (!changed) return true;
+  if (!writeConfig()) return false;
+  changed = false;
+  return true;
+}
 
 int32_t format(char *out, size_t size) {
   if (size == 0) return -1;
