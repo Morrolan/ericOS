@@ -188,6 +188,14 @@ TZ=GMT0BST,M3.5.0/1,M10.5.0
 The file lists common zones. `24H=0` switches to a 12-hour clock. Changes apply at the
 next boot.
 
+## Updates
+
+**S.Y.S.T.E.M.** shows the firmware version. Press **U** there to ask GitHub for the newest
+release (Wi-Fi needed; it takes a few seconds). If there is a newer one, the page shows its
+version and where to get it: `github.com/Morrolan/ericOS/releases`. Nothing is downloaded;
+flash the new UF2 as usual. The repository checked is `EricConfig::UpdateRepo` in
+`eric_config.h`, next to the version number (`EricConfig::FirmwareVersion`).
+
 ## Settings
 
 **S.Y.S.T.E.M.** → ENTER opens the settings: screen brightness, keyboard light, volume and
