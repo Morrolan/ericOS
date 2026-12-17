@@ -122,15 +122,18 @@ longer than that and would reboot the device.
 ## Radio stations
 
 The first time R.A.D.I.O. opens with an SD card in, it writes the built-in list to
-`/ERIC/RADIO.CFG`. Edit that file to add, remove or reorder stations (up to 24), one
-per line:
+`/ERIC/RADIO.CFG`. Edit that file to add, remove or reorder stations, one per line.
+There is no set limit: the list grows until memory runs out, and each station takes
+roughly its line length in bytes.
 
 ```
 # NAME | GENRE | URL
 SOMAFM GROOVE SALAD | AMBIENT / DOWNTEMPO | http://ice1.somafm.com/groovesalad-128-mp3
 ```
 
-The genre is optional (`NAME | URL`). The list is read again each time R.A.D.I.O. opens.
+The genre is optional (`NAME | URL`). Names and genres longer than 31 characters are cut,
+and lines longer than 511 characters are skipped. In the list, UP/DOWN move one station
+and LEFT/RIGHT a screenful. The list is read again each time R.A.D.I.O. opens.
 Delete the file to get the built-in list back. Without a card the built-in list is used.
 R.A.D.I.O. opens on the station you last tuned (it's kept by name in
 `/ERIC/LASTSTN.CFG`); press ENTER to play it.

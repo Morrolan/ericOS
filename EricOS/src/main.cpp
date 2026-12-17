@@ -146,8 +146,8 @@ void drawNetworkTransfer();
 void openRadioWorkspace();
 void drawRadioWorkspace();
 void drawRadioNowPlaying();
-void drawRadioRow(uint8_t index);
-void drawRadioSelection(uint8_t previous);
+void drawRadioRow(uint16_t index);
+void drawRadioSelection(uint16_t previous);
 void handleRadioKey(uint8_t key);
 
 bool isGameRom(const char *name);
@@ -407,8 +407,8 @@ SoundMode soundMode = SoundMode::FolderSelect;
 
 
 
-uint8_t radioSelection = 0;
-uint8_t radioScroll = 0;      // first station shown in the list
+uint16_t radioSelection = 0;
+uint16_t radioScroll = 0;     // first station shown in the list
 constexpr uint8_t RADIO_VISIBLE_ROWS = 5;
 EricRadio::State lastRadioState = EricRadio::State::Idle;
 unsigned int lastRadioTitleVersion = 0;
@@ -3156,13 +3156,13 @@ void openRadioWorkspace() {
   const EricRadio::State current = EricRadio::state();
   const int last = (current == EricRadio::State::Connecting || current == EricRadio::State::Playing)
                        ? EricRadio::station() : EricRadio::lastStation(sdReady);
-  radioSelection = last > 0 ? static_cast<uint8_t>(last) : 0;
+  radioSelection = last > 0 ? static_cast<uint16_t>(last) : 0;
   radioScroll = radioSelection >= RADIO_VISIBLE_ROWS ? radioSelection - RADIO_VISIBLE_ROWS + 1 : 0;
   lastRadioState = EricRadio::state();
   switchApp(AppId::Radio);
 }
 
-void drawRadioRow(uint8_t index) {
+void drawRadioRow(uint16_t index) {
   if (index >= EricRadio::stationCount() || index < radioScroll || index >= radioScroll + RADIO_VISIBLE_ROWS) return;
   const int16_t y = 140 + (index - radioScroll) * 28;
   const EricRadio::State current = EricRadio::state();
@@ -3188,11 +3188,11 @@ void drawRadioCounter() {
 }
 
 void drawRadioList() {
-  for (uint8_t i = radioScroll; i < radioScroll + RADIO_VISIBLE_ROWS && i < EricRadio::stationCount(); ++i) drawRadioRow(i);
+  for (uint16_t i = radioScroll; i < radioScroll + RADIO_VISIBLE_ROWS && i < EricRadio::stationCount(); ++i) drawRadioRow(i);
   drawRadioCounter();
 }
 
-void drawRadioSelection(uint8_t previous) {
+void drawRadioSelection(uint16_t previous) {
   // Keep the selection on screen, redrawing the whole list when it scrolls.
   if (radioSelection < radioScroll) radioScroll = radioSelection;
   else if (radioSelection >= radioScroll + RADIO_VISIBLE_ROWS) radioScroll = radioSelection - RADIO_VISIBLE_ROWS + 1;
@@ -3225,7 +3225,7 @@ void drawRadioWorkspace() {
     text(COLOR_ACCENT, 1, 18, 127, note);
   }
   drawRadioList();
-  drawFooter("UP/DOWN SELECT  ENTER TUNE/STOP  BACK HOME");
+  drawFooter("UP/DN SELECT  L/R PAGE  ENTER TUNE  BACK HOME");
 }
 
 // The status line inside the radio panel while a station plays: the song title when
@@ -3254,13 +3254,18 @@ void drawRadioNowPlaying() {
 
 void handleRadioKey(uint8_t key) {
   if (key == KEY_BACK) { goBack(); return; }
-  if (key == KEY_UP || key == KEY_JOY_UP) {
-    const uint8_t previous = radioSelection;
-    if (radioSelection > 0) --radioSelection;
-    if (previous != radioSelection) drawRadioSelection(previous);
-  } else if (key == KEY_DOWN || key == KEY_JOY_DOWN) {
-    const uint8_t previous = radioSelection;
-    if (radioSelection + 1 < EricRadio::stationCount()) ++radioSelection;
+  const bool up = key == KEY_UP || key == KEY_JOY_UP;
+  const bool down = key == KEY_DOWN || key == KEY_JOY_DOWN;
+  const bool pageUp = key == KEY_LEFT || key == KEY_JOY_LEFT;
+  const bool pageDown = key == KEY_RIGHT || key == KEY_JOY_RIGHT;
+  if (up || down || pageUp || pageDown) {
+    // UP/DOWN move one station, LEFT/RIGHT a screenful, for long lists.
+    const uint16_t total = EricRadio::stationCount();
+    if (total == 0) return;
+    const uint16_t step = (pageUp || pageDown) ? RADIO_VISIBLE_ROWS : 1;
+    const uint16_t previous = radioSelection;
+    if (up || pageUp) radioSelection = radioSelection > step ? radioSelection - step : 0;
+    else radioSelection = radioSelection + step < total ? radioSelection + step : total - 1;
     if (previous != radioSelection) drawRadioSelection(previous);
   } else if (key == KEY_ENTER || key == 0x0D || key == KEY_JOY_CENTER) {
     if (EricRadio::stationCount() == 0) return;
